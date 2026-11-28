@@ -1,12 +1,28 @@
-"""Drive the real Cleaner, file picker, foreground transform, review and export on API 29."""
+"""Drive Home, the pinned resize action, file picker, foreground transform, review and export on API 29."""
 import hashlib
 import struct
 import tempfile
+import subprocess
+from xml.etree import ElementTree
 import zlib
 from pathlib import Path
 
 from block_viewer_smoke import png_chunk, select
-from motion_smoke import PACKAGE, adb, shell
+from motion_smoke import PACKAGE, REPORT, adb, bounds, shell
+
+
+def action_bounds():
+    shell("uiautomator", "dump", "/sdcard/resize-window.xml")
+    root = ElementTree.fromstring(shell("cat", "/sdcard/resize-window.xml"))
+    for node in root.iter("node"):
+        if node.get("text") == "Resize / Compress":
+            return bounds(node)
+    raise AssertionError("Resize action is outside the visible screen")
+
+
+def screenshot(name):
+    REPORT.mkdir(exist_ok=True)
+    (REPORT / name).write_bytes(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
 
 
 def run():
@@ -26,16 +42,32 @@ def run():
         path.write_bytes(fixture)
         adb("push", str(path), source)
         shell("am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
-        select("Cleaner", tap=True)
-        select("Resize, compress or convert", tap=True)
-        select("Choose files", tap=True)
+        select("Resize & Compress", scroll=True)
+        screenshot("home-resize.png")
+        select("Resize & Compress", tap=True)
+        select("Choose file", tap=True)
         select("Show roots", tap=True)
         select("Downloads", tap=True)
         select(name, "resize-sample", tap=True, document_name=True)
-        select("Prepare preview", tap=True, scroll=True)
+        select("80 × 60 px")
+        select(name)
+        select(f"PNG · {len(fixture)} B")
+        select("Original preview")
+        select("Output · 80 × 60 px · JPG")
+        screenshot("resize-preview.png")
+        initial = action_bounds()
+        select("Resize · Percentage ▾", tap=True, scroll=True)
+        select("Resolution", tap=True)
+        select("Short edge · 720p ▾", tap=True, scroll=True)
+        select("480p", tap=True)
+        select("Image output · JPG ▾", scroll=True)
+        assert initial == action_bounds(), "Primary action moved as settings scrolled"
+        screenshot("resize-output.png")
+        select("Resize / Compress", tap=True)
         select("Save options")
         select("Original")
         select("Final")
+        select("640 × 480 px", scroll=True)
         select("Save as new in folder (1)", tap=True, scroll=True)
         select('Allow access to "Downloads"', "Select", "Use this folder", "Select folder", tap=True)
         try:
@@ -44,11 +76,14 @@ def run():
             pass
         select("1 saved · 0 errors")
         dest = Path(directory) / "result.jpg"
-        adb("pull", "/sdcard/Download/resize-sample_export.jpg", str(dest))
+        exported = "/sdcard/Download/resize-sample_export.jpg"
+        adb("pull", exported, str(dest))
         assert dest.read_bytes().startswith(b"\xff\xd8\xff"), "Expected a real JPEG"
         assert shell("sha256sum", source).split()[0] == hashlib.sha256(fixture).hexdigest()
         shell("am", "force-stop", PACKAGE)
-    print("PASS SAF selection, foreground processing, review, JPEG export and original hash")
+        # Leave the shared Downloads picker clean for the next emulator scenario.
+        shell("rm", source, exported)
+    print("PASS Home entry, input preview, resize settings, pinned action, SAF selection, foreground processing, review, JPEG export and original hash")
 
 
 if __name__ == "__main__":

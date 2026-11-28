@@ -618,6 +618,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                     Page.HOME -> HomePage(
                                         currentName = selectedUri?.let { fileName },
                                         onBatch = { if (!busy) batch.visible = true },
+                                        onResize = { fileTools.open(null) },
                                         onInspect = { picker.launch(arrayOf("*/*")) },
                                         onBrowse = { page = Page.BROWSE },
                                         onResumeFile = { page = Page.CLEANER }
@@ -773,7 +774,7 @@ private fun Header() {
 
 @Composable
 private fun HomePage(
-    currentName: String?, onBatch: () -> Unit, onInspect: () -> Unit, onBrowse: () -> Unit, onResumeFile: () -> Unit
+    currentName: String?, onBatch: () -> Unit, onResize: () -> Unit, onInspect: () -> Unit, onBrowse: () -> Unit, onResumeFile: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         PageHeading("Inspect your files", "Choose a file to see its metadata and available cleaning options.")
@@ -787,6 +788,14 @@ private fun HomePage(
                 }
                 Icon(Icons.Default.ChevronRight, null, tint = Muted)
             }
+        }
+        AuroraGlassCard(onClick = onResize) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                AuroraIconContainer(Icons.Default.AspectRatio)
+                Icon(Icons.Default.ArrowForward, null, tint = AccentSoft)
+            }
+            Text("Resize & Compress", style = MaterialTheme.typography.headlineSmall, color = TextMain)
+            Text("Adjust dimensions, reduce file size or convert a copy.", style = MaterialTheme.typography.bodyMedium, color = Muted)
         }
         AuroraGlassButton("Browse by category", Icons.Default.FolderOpen, onBrowse, primary = false)
         if (currentName != null) {

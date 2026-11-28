@@ -4,12 +4,17 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -59,6 +64,14 @@ private fun NumberField(
                 keyboardType = if (decimal) KeyboardType.Decimal else KeyboardType.Number
             ),
     )
+}
+
+@Composable
+private fun SettingsCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    AuroraGlassCard {
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        content()
+    }
 }
 
 @Composable
@@ -145,21 +158,26 @@ internal fun FileToolsDialog(model: FileToolsSession) {
             compressPhotos,
         )
     val remaining = model.results.filter { it.source.uri !in model.saved }
+    val eligible = model.sources.any { it.supportsOperation(metadata) }
+    val listState = rememberLazyListState()
+    LaunchedEffect(model.reviewing, model.sources) { listState.scrollToItem(0) }
     Dialog(
         onDismissRequest = { if (!model.busy) model.close() },
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties =
+            DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         Surface(color = Bg, contentColor = TextMain) {
             Column(
                 Modifier.widthIn(max = AuroraLayout.contentMaxWidth)
                     .fillMaxSize()
                     .safeDrawingPadding()
-                    .padding(16.dp),
+                    .imePadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        if (model.reviewing) "Save options" else "File tools",
+                        if (model.reviewing) "Save options" else "Resize & Compress",
                         Modifier.weight(1f),
                         style = MaterialTheme.typography.titleLarge,
                     )
@@ -170,7 +188,13 @@ internal fun FileToolsDialog(model: FileToolsSession) {
                     }
                 }
                 if (model.message.isNotBlank())
-                    Text(model.message, style = MaterialTheme.typography.bodySmall, color = Muted)
+                    Text(
+                        model.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Muted,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 if (model.busy) {
                     LinearProgressIndicator(
                         progress = { model.progress },
@@ -178,19 +202,38 @@ internal fun FileToolsDialog(model: FileToolsSession) {
                     )
                     AuroraTextButton(onClick = model::cancel) { Text("Cancel operation") }
                 }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    state = listState,
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
                     if (!model.reviewing && !model.busy) {
                         item {
-                            AuroraOutlinedButton(onClick = { files.launch(arrayOf("*/*")) }) {
-                                Text(
-                                    if (model.sources.isEmpty()) "Choose files"
-                                    else "Change selection"
-                                )
+                            AuroraGlassCard {
+                                if (model.sources.isEmpty()) {
+                                    Text(
+                                        "Select a file",
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                    Text(
+                                        "Choose images, videos or documents. You can select several at once.",
+                                        color = Muted,
+                                    )
+                                } else {
+                                    SelectedFilePreview(model.sources, plan, valid, model.errors)
+                                }
+                                AuroraOutlinedButton(onClick = { files.launch(arrayOf("*/*")) }) {
+                                    Text(
+                                        if (model.sources.isEmpty()) "Choose file"
+                                        else "Change selection"
+                                    )
+                                }
                             }
                         }
-                        if (model.sources.isNotEmpty())
+                        if (model.sources.isNotEmpty()) {
                             item {
-                                AuroraGlassCard {
+                                SettingsCard("Processing mode") {
                                     ToolChoice(
                                         "Operation",
                                         listOf("Resize or convert", "Remove metadata"),
@@ -198,7 +241,11 @@ internal fun FileToolsDialog(model: FileToolsSession) {
                                     ) {
                                         metadata = it == "Remove metadata"
                                     }
-                                    if (visual) {
+                                }
+                            }
+                            if (visual)
+                                item {
+                                    SettingsCard("Dimensions") {
                                         ToolChoice(
                                             "Resize",
                                             Resize.entries.map { it.label },
@@ -250,90 +297,41 @@ internal fun FileToolsDialog(model: FileToolsSession) {
                                                 }
                                         }
                                     }
-                                    if (
-                                        visual ||
-                                            (!metadata &&
-                                                FileFamily.PDF in groups &&
-                                                pdf == Output.PDF &&
-                                                compressPhotos)
-                                    ) {
-                                        ToolChoice(
-                                            "Compression",
-                                            listOf("Low", "Medium", "High", "Custom"),
-                                            mode,
+                                }
+                            if (!metadata && groups.any { it != FileFamily.OTHER })
+                                item {
+                                    SettingsCard("Compression") {
+                                        if (
+                                            visual ||
+                                                (!metadata &&
+                                                    FileFamily.PDF in groups &&
+                                                    pdf == Output.PDF &&
+                                                    compressPhotos)
                                         ) {
-                                            mode = it
-                                            quality =
-                                                when (it) {
-                                                    "Low" -> 94
-                                                    "Medium" -> 82
-                                                    "High" -> 58
-                                                    else -> quality
-                                                }
-                                        }
-                                        if (mode == "Custom") {
+                                            ToolChoice(
+                                                "Compression",
+                                                listOf("Low", "Medium", "High", "Custom"),
+                                                mode,
+                                            ) {
+                                                mode = it
+                                                quality =
+                                                    when (it) {
+                                                        "Low" -> 94
+                                                        "Medium" -> 82
+                                                        "High" -> 58
+                                                        else -> quality
+                                                    }
+                                            }
                                             Text("Quality · $quality")
                                             Slider(
                                                 quality.toFloat(),
-                                                { quality = it.roundToInt() },
+                                                {
+                                                    mode = "Custom"
+                                                    quality = it.roundToInt()
+                                                },
                                                 valueRange = 35f..100f,
                                             )
                                         }
-                                    }
-                                    if (!metadata && FileFamily.IMAGE in groups) {
-                                        val formats =
-                                            listOf(
-                                                Output.JPG,
-                                                Output.JPEG,
-                                                Output.PNG,
-                                                Output.WEBP,
-                                            ) + optional + Output.PDF
-                                        ToolChoice(
-                                            "Image output",
-                                            formats.map { it.name },
-                                            image.name,
-                                        ) {
-                                            image = Output.valueOf(it)
-                                        }
-                                        Text(
-                                            "Still images only. JPEG, HEIC, AVIF and PDF flatten transparency on white. HEIC and AVIF require a compatible device encoder.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                        )
-                                    }
-                                    if (!metadata && FileFamily.VIDEO in groups) {
-                                        ToolChoice(
-                                            "Video output",
-                                            listOf("MP4", "WEBM", "MKV"),
-                                            video.name,
-                                        ) {
-                                            video = Output.valueOf(it)
-                                        }
-                                        Text(
-                                            "Exports the first video and audio tracks in SDR. Subtitles and additional tracks are omitted.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                        )
-                                    }
-                                    if (!metadata && FileFamily.PDF in groups)
-                                        ToolChoice("PDF output", listOf("PDF", "TXT"), pdf.name) {
-                                            pdf = Output.valueOf(it)
-                                        }
-                                    if (
-                                        !metadata && FileFamily.PDF in groups && pdf == Output.PDF
-                                    ) {
-                                        Row(
-                                            verticalAlignment =
-                                                androidx.compose.ui.Alignment.CenterVertically
-                                        ) {
-                                            Checkbox(compressPhotos, { compressPhotos = it })
-                                            Text("Allow recompressing embedded JPEG photos")
-                                        }
-                                    }
-                                    if (!metadata && FileFamily.OFFICE in groups)
-                                        Text(
-                                            "Office documents use lossless package compression and keep their format.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                        )
-                                    if (!metadata) {
                                         NumberField(
                                             "Target size per file (optional)",
                                             target,
@@ -375,32 +373,76 @@ internal fun FileToolsDialog(model: FileToolsSession) {
                                                 "Enter a positive size up to 512 MB.",
                                                 color = Warn,
                                             )
-                                        model.sources.firstOrNull()?.let {
-                                            FileSizeEstimate(it, plan)
-                                        }
+                                        if (model.sources.size == 1 && valid)
+                                            FileSizeEstimate(model.sources.first(), plan)
                                     }
                                 }
-                            }
+                            if (!metadata && groups.any { it != FileFamily.OTHER })
+                                item {
+                                    SettingsCard("Output settings") {
+                                        if (!metadata && FileFamily.IMAGE in groups) {
+                                            val formats =
+                                                listOf(
+                                                    Output.JPG,
+                                                    Output.JPEG,
+                                                    Output.PNG,
+                                                    Output.WEBP,
+                                                ) + optional + Output.PDF
+                                            ToolChoice(
+                                                "Image output",
+                                                formats.map { it.name },
+                                                image.name,
+                                            ) {
+                                                image = Output.valueOf(it)
+                                            }
+                                            Text(
+                                                "Still images only. JPEG, HEIC, AVIF and PDF flatten transparency on white. HEIC and AVIF require a compatible device encoder.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                            )
+                                        }
+                                        if (!metadata && FileFamily.VIDEO in groups) {
+                                            ToolChoice(
+                                                "Video output",
+                                                listOf("MP4", "WEBM", "MKV"),
+                                                video.name,
+                                            ) {
+                                                video = Output.valueOf(it)
+                                            }
+                                            Text(
+                                                "Exports the first video and audio tracks in SDR. Subtitles and additional tracks are omitted.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                            )
+                                        }
+                                        if (!metadata && FileFamily.PDF in groups)
+                                            ToolChoice(
+                                                "PDF output",
+                                                listOf("PDF", "TXT"),
+                                                pdf.name,
+                                            ) {
+                                                pdf = Output.valueOf(it)
+                                            }
+                                        if (
+                                            !metadata &&
+                                                FileFamily.PDF in groups &&
+                                                pdf == Output.PDF
+                                        ) {
+                                            Row(
+                                                verticalAlignment =
+                                                    androidx.compose.ui.Alignment.CenterVertically
+                                            ) {
+                                                Checkbox(compressPhotos, { compressPhotos = it })
+                                                Text("Allow recompressing embedded JPEG photos")
+                                            }
+                                        }
+                                        if (!metadata && FileFamily.OFFICE in groups)
+                                            Text(
+                                                "Office documents use lossless package compression and keep their format.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                            )
+                                    }
+                                }
+                        }
                     }
-                    if (!model.reviewing)
-                        items(model.sources, key = { it.uri.toString() }) { item ->
-                            Text(
-                                "${item.name} · ${item.size?.let(::sizeText) ?: "Size unknown"}",
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            if (!metadata && item.family == FileFamily.OTHER)
-                                Text("Unsupported conversion format", color = Warn)
-                            model.errors[item.uri]?.let { Text(it, color = Warn) }
-                        }
-                    if (!model.reviewing && model.sources.isNotEmpty() && !model.busy)
-                        item {
-                            AuroraOutlinedButton(
-                                onClick = { model.prepare(plan) },
-                                enabled = valid,
-                            ) {
-                                Text("Prepare preview")
-                            }
-                        }
                     if (model.reviewing) {
                         items(model.results, key = { it.source.uri.toString() }) { result ->
                             var preview by
@@ -478,6 +520,15 @@ internal fun FileToolsDialog(model: FileToolsSession) {
                                 }
                             }
                     }
+                }
+                if (!model.reviewing && !model.busy) {
+                    HorizontalDivider()
+                    AuroraGlassButton(
+                        if (metadata) "Remove metadata" else "Resize / Compress",
+                        Icons.Default.AspectRatio,
+                        { model.prepare(plan) },
+                        enabled = valid && eligible,
+                    )
                 }
             }
         }
