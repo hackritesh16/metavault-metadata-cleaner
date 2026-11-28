@@ -540,7 +540,6 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
 
     AuroraTheme(photoBackground = customPhotoBitmap != null) {
         BatchCleanerDialog(batch)
-        FileToolsDialog(fileTools)
         requestedCategory?.let { requested ->
             AlertDialog(
                 onDismissRequest = { requestedCategory = null },
@@ -741,6 +740,8 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                 }
             }
         }
+        // Drawn last so it covers the main screen; it uses the activity window insets (see FileToolsDialog).
+        FileToolsDialog(fileTools)
     }
 }
 

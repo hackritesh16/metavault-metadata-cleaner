@@ -1,5 +1,6 @@
 package com.metavault.cleaner
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,8 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -161,17 +162,20 @@ internal fun FileToolsDialog(model: FileToolsSession) {
     val eligible = model.sources.any { it.supportsOperation(metadata) }
     val listState = rememberLazyListState()
     LaunchedEffect(model.reviewing, model.sources) { listState.scrollToItem(0) }
-    Dialog(
-        onDismissRequest = { if (!model.busy) model.close() },
-        properties =
-            DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    // A full-screen layer in the activity window, not a Dialog. A Dialog has its own window whose system-bar
+    // and keyboard insets are not reliable, which pushed the pinned action button off the bottom of the screen.
+    // Here the activity's edge-to-edge insets apply: the list scrolls and the button stays above the navigation
+    // bar, gesture area and keyboard.
+    BackHandler { if (!model.busy) model.close() }
+    Surface(
+        color = Bg,
+        contentColor = TextMain,
+        modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } },
     ) {
-        Surface(color = Bg, contentColor = TextMain) {
+        Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
             Column(
                 Modifier.widthIn(max = AuroraLayout.contentMaxWidth)
-                    .fillMaxSize()
-                    .safeDrawingPadding()
-                    .imePadding()
+                    .fillMaxHeight()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
