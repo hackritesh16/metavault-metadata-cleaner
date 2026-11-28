@@ -37,23 +37,16 @@ def apply_photo():
             if attempt == 4:
                 raise
             shell("input", "swipe", "240", "670", "240", "370", "420")
-    # Recents may omit a newly pushed image. Select the explicit Downloads root.
     from block_viewer_smoke import select
-    select("Show roots", tap=True)
-    select("Downloads", tap=True)
-    select(name, "swatch", tap=True, document_name=True)
-    # DocumentsUI can keep the chosen item selected until Open is pressed.
-    # Read the foreground window before tapping a picker confirmation.
+    # The resize test may have left the picker in Downloads already. Prefer
+    # the visible fixture so the roots drawer cannot cover its thumbnail.
     try:
-        select("Home", tap=True)
+        select(name, "swatch", tap=True, document_name=True)
     except AssertionError:
-        window = shell("dumpsys", "window", "windows")
-        focus = next((line for line in window.splitlines() if "mCurrentFocus=" in line), "")
-        print(f"After wallpaper selection: {focus}", flush=True)
-        if "documentsui" not in focus.lower():
-            raise
-        select("Open", tap=True)
-        select("Home", tap=True)
+        select("Show roots", tap=True)
+        select("Downloads", tap=True)
+        select(name, "swatch", tap=True, document_name=True)
+    select("Home", tap=True)
 
 
 def capture():
