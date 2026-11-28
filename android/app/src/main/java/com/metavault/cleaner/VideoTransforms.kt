@@ -194,7 +194,9 @@ internal fun transformVideo(
             ) {
                 candidate.copyTo(output, overwrite = true)
             }
-            if (target == null || size in (target * 9 / 10)..target) break
+            if (target == null || size in (target * 9 / 10)..target) {
+                break
+            }
             val next = (rate * (target.toDouble() / size) * 0.96).roundToLong().coerceIn(rates)
             if (next == rate) break
             rate = next

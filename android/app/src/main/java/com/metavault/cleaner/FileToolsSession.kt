@@ -276,6 +276,7 @@ internal class FileToolsSession private constructor(private val context: Applica
         val remaining = results.filter { it.source.uri !in saved }
         if (busy || remaining.isEmpty()) return
         background {
+            val saveContext = currentCoroutineContext()
             val selected = SelectedSources(context, sources.map { it.uri })
             for ((i, result) in remaining.withIndex()) {
                 currentCoroutineContext().ensureActive()
@@ -287,11 +288,10 @@ internal class FileToolsSession private constructor(private val context: Applica
                     // Treat verified replacement as one transaction. Record it even if cancellation
                     // arrives during the write.
                     withContext(NonCancellable) {
-                        val parentJob = job
                         val name =
                             withContext(Dispatchers.IO) {
                                 saveTransform(context, tree, result, stem, selected) {
-                                    parentJob?.ensureActive()
+                                    saveContext.ensureActive()
                                 }
                             }
                         saved[uri] = name
