@@ -76,10 +76,13 @@ def run():
             pass
         select("1 saved · 0 errors")
         dest = Path(directory) / "result.jpg"
-        adb("pull", "/sdcard/Download/resize-sample_export.jpg", str(dest))
+        exported = "/sdcard/Download/resize-sample_export.jpg"
+        adb("pull", exported, str(dest))
         assert dest.read_bytes().startswith(b"\xff\xd8\xff"), "Expected a real JPEG"
         assert shell("sha256sum", source).split()[0] == hashlib.sha256(fixture).hexdigest()
         shell("am", "force-stop", PACKAGE)
+        # Leave the shared Downloads picker clean for the next emulator scenario.
+        shell("rm", source, exported)
     print("PASS Home entry, input preview, resize settings, pinned action, SAF selection, foreground processing, review, JPEG export and original hash")
 
 
