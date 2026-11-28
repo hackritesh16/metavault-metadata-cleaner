@@ -100,6 +100,10 @@ class TransformDeviceTest {
                 )
             )
         Assert.assertTrue(ReturnCode.isSuccess(session.returnCode))
+        val preview =
+            readFileToolPreview(context, Uri.fromFile(clip), FileFamily.VIDEO, "video/mp4")
+        Assert.assertEquals("160 × 120 px", preview.text)
+        Assert.assertNotNull(preview.bitmap)
         for (format in listOf(Output.MP4, Output.WEBM, Output.MKV)) {
             val result =
                 process(clip, TransformPlan(percent = 50, video = format, target = 24 * 1024))
@@ -129,6 +133,10 @@ class TransformDeviceTest {
             }
             pdf.save(source)
         }
+        val preview =
+            readFileToolPreview(context, Uri.fromFile(source), FileFamily.PDF, "application/pdf")
+        Assert.assertEquals("Page 1 of 1 · 612 × 792 pt", preview.text)
+        Assert.assertNotNull(preview.bitmap)
         val result = process(source, TransformPlan())
         Assert.assertTrue(result.file.length() <= source.length())
         val saved = File(dir, "optimized.pdf")
@@ -166,6 +174,21 @@ class TransformDeviceTest {
                     as com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
             Assert.assertEquals(256, image.image.width)
         }
+    }
+
+    @Test
+    fun officePreviewReadsDocumentContents() {
+        val source = File(dir, "report.docx")
+        java.util.zip.ZipOutputStream(source.outputStream()).use {
+            it.putNextEntry(java.util.zip.ZipEntry("word/document.xml"))
+            it.write(
+                """<w:document xmlns:w="urn:test"><w:t>Quarterly report</w:t></w:document>"""
+                    .toByteArray()
+            )
+            it.closeEntry()
+        }
+        val preview = readFileToolPreview(context, Uri.fromFile(source), FileFamily.OFFICE, "")
+        Assert.assertEquals("Quarterly report", preview.text)
     }
 
     @Test
