@@ -42,7 +42,18 @@ def apply_photo():
     select("Show roots", tap=True)
     select("Downloads", tap=True)
     select(name, "swatch", tap=True, document_name=True)
-    locate("Home", tap=True)
+    # DocumentsUI can keep the chosen item selected until Open is pressed.
+    # Read the foreground window before tapping a picker confirmation.
+    try:
+        select("Home", tap=True)
+    except AssertionError:
+        window = shell("dumpsys", "window", "windows")
+        focus = next((line for line in window.splitlines() if "mCurrentFocus=" in line), "")
+        print(f"After wallpaper selection: {focus}", flush=True)
+        if "documentsui" not in focus.lower():
+            raise
+        select("Open", tap=True)
+        select("Home", tap=True)
 
 
 def capture():
