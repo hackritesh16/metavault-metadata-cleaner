@@ -95,7 +95,7 @@ import java.util.Locale
 private enum class Page(val label: String) {
     HOME("Home"), BROWSE("Browse"), PHOTOS("Photos"), VIDEOS("Videos"),
     AUDIO("Audio"), PDFS("PDF files"), DOCS("Documents"), CLEANER("Cleaner"),
-    HISTORY("History"), SETTINGS("Settings"), ABOUT("About")
+    HISTORY("History"), SETTINGS("Settings"), ABOUT("About"), APPEARANCE("Appearance")
 }
 
 private val LibraryPages = setOf(Page.PHOTOS, Page.VIDEOS, Page.AUDIO, Page.PDFS, Page.DOCS)
@@ -256,8 +256,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         val batch = androidx.lifecycle.ViewModelProvider(this)[BatchCleanerModel::class.java]
-        val prefs = getSharedPreferences("metavault_ui", Context.MODE_PRIVATE)
-        ActiveTheme.select(prefs.getString("theme", "Aurora") ?: "Aurora")
+        AppearanceState.load(this)
         if (intent.action == FileToolsService.SHOW) FileToolsSession.get(this).visible = true
         setContent { MetaVaultApp(batch) }
     }
@@ -270,9 +269,8 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var page by remember { mutableStateOf(Page.HOME) }
-    val selectedTheme = ActiveTheme.name
     var customPhotoUri by remember { mutableStateOf(context.getSharedPreferences("metavault_ui", Context.MODE_PRIVATE).getString("background_photo", null)) }
-    var previewThemes by remember { mutableStateOf(true) }
+    val previewThemes = AppearanceState.current.preview
     val mainScrollState = rememberScrollState()
     var status by remember { mutableStateOf("Your files stay on this device.") }
     var customPhotoBitmap by remember(customPhotoUri) { mutableStateOf<Bitmap?>(null) }
@@ -333,7 +331,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         if (busy) say("Please wait for the current file operation to finish.")
         else page = when (page) {
             in LibraryPages -> Page.BROWSE
-            Page.ABOUT -> Page.SETTINGS
+            Page.ABOUT, Page.APPEARANCE -> Page.SETTINGS
             else -> Page.HOME
         }
     }
@@ -568,7 +566,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
             )
         }
         Box(Modifier.fillMaxSize().background(Bg)) {
-            AuroraBackground(theme = selectedTheme, scrollOffset = { mainScrollState.value.toFloat() },
+            AuroraBackground(scrollOffset = { mainScrollState.value.toFloat() },
                 photo = customPhotoBitmap, showTheme = previewThemes || customPhotoBitmap != null)
             Scaffold(
                 containerColor = Color.Transparent,
@@ -678,7 +676,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                             MetadataSection(
                                                 uri = selectedUri, fields = fields, inspecting = inspecting, inspectError = inspectError,
                                                 kind = kind, mime = mime,
-                                                viewerBackground = { AuroraBackground(selectedTheme, { 0f }, customPhotoBitmap, previewThemes) },
+                                                viewerBackground = { AuroraBackground({ 0f }, customPhotoBitmap, previewThemes) },
                                                 locationMayBeHidden = !hasLocationAccess,
                                                 edits = editValues, busy = busy,
                                                 onLocationAccess = { locationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) },
@@ -719,12 +717,15 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                     )
                                     Page.HISTORY -> HistoryPage(fileTools.history + history, backups, busy = busy, onRestore = { restoreBackup(it) }, onDeleteBackup = { deleteBackup(it) })
                                     Page.SETTINGS -> SettingsPage(
-                                        allFiles = allFiles, selectedTheme = selectedTheme, hasCustomPhoto = customPhotoUri != null,
-                                        previewThemes = previewThemes, onPreviewThemes = { previewThemes = it },
-                                        onThemeSelected = { ActiveTheme.select(it); context.getSharedPreferences("metavault_ui", Context.MODE_PRIVATE).edit().putString("theme", it).apply() },
+                                        allFiles = allFiles, themeName = AppearanceState.current.let { if (it.theme == CUSTOM_THEME) "Custom colour" else it.theme },
+                                        onAppearance = { page = Page.APPEARANCE },
+                                        onAbout = { page = Page.ABOUT }, onPermissions = openAllFilesAccess
+                                    )
+                                    Page.APPEARANCE -> AppearancePage(
+                                        photo = customPhotoBitmap, hasCustomPhoto = customPhotoUri != null,
                                         onCustomPhoto = { backgroundPicker.launch(arrayOf("image/*")) },
                                         onClearPhoto = { customPhotoUri = null; context.getSharedPreferences("metavault_ui", Context.MODE_PRIVATE).edit().remove("background_photo").apply() },
-                                        onAbout = { page = Page.ABOUT }, onPermissions = openAllFilesAccess
+                                        onMessage = { say(it) }
                                     )
                                     Page.ABOUT -> AboutPage()
                                     else -> {}
@@ -1173,34 +1174,12 @@ private fun HistoryPage(history: List<HistoryEntry>, backups: List<BackupEntry>,
 
 @Composable
 private fun SettingsPage(
-    allFiles: Boolean, selectedTheme: String, hasCustomPhoto: Boolean,
-    previewThemes: Boolean, onPreviewThemes: (Boolean) -> Unit,
-    onThemeSelected: (String) -> Unit, onCustomPhoto: () -> Unit, onClearPhoto: () -> Unit,
-    onAbout: () -> Unit, onPermissions: () -> Unit
+    allFiles: Boolean, themeName: String, onAppearance: () -> Unit, onAbout: () -> Unit, onPermissions: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         PageHeading("Settings", "Personalise your MetaVault experience.")
         AuroraGlassCard {
-            Text("Appearance & themes", color = TextMain, style = MaterialTheme.typography.titleMedium)
-            Text("Each theme recolours the whole app: background, surfaces, buttons and highlights.", color = Muted, style = MaterialTheme.typography.bodySmall)
-            SettingRow("Preview theme backgrounds", "Show the chosen theme behind the glass", previewThemes, onPreviewThemes)
-            val themes = AuroraThemeNames
-            themes.chunked(2).forEach { pair ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    pair.forEach { theme ->
-                        FilterChip(selected = selectedTheme == theme, onClick = { onThemeSelected(theme) },
-                            label = { Text(theme) }, modifier = Modifier.weight(1f),
-                            leadingIcon = if (selectedTheme == theme) ({ Icon(Icons.Default.Check, null, modifier = Modifier.size(16.dp)) }) else null)
-                    }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
-                }
-            }
-            HorizontalDivider(color = Line)
-            SettingsAction("Use your own photo", "Set an image from your gallery as the app background", Icons.Default.Image, onCustomPhoto)
-            if (hasCustomPhoto) {
-                Text("Your custom photo is active.", color = Clean, style = MaterialTheme.typography.bodySmall)
-                AuroraTextButton(onClick = onClearPhoto) { Text("Remove custom photo") }
-            }
+            SettingsAction("Theme & appearance", "$themeName · gradients, colours, motion and wallpaper", Icons.Default.Palette, onAppearance)
         }
         AuroraGlassCard {
             SettingsAction(
@@ -1235,7 +1214,7 @@ private fun AboutPage() {
 // ---------- Shared pieces ----------
 
 @Composable
-private fun PageHeading(title: String, subtitle: String) {
+internal fun PageHeading(title: String, subtitle: String) {
     Column(Modifier.padding(top = 8.dp, bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(title, color = TextMain, style = MaterialTheme.typography.headlineMedium)
         Text(subtitle, color = Muted, style = MaterialTheme.typography.bodyMedium)
@@ -1248,7 +1227,7 @@ private fun StableGlassBottomBar(page: Page, enabled: Boolean, onPageSelected: (
     val shape = AuroraLayout.pill
     val activeTab = when (page) {
         Page.PHOTOS, Page.VIDEOS, Page.AUDIO, Page.PDFS, Page.DOCS -> Page.BROWSE
-        Page.ABOUT -> Page.SETTINGS
+        Page.ABOUT, Page.APPEARANCE -> Page.SETTINGS
         else -> page
     }
     val tabs = remember { listOf(Page.HOME, Page.BROWSE, Page.CLEANER, Page.HISTORY, Page.SETTINGS) }
@@ -1419,7 +1398,7 @@ private fun InfoBullet(title: String, detail: String) {
 }
 
 @Composable
-private fun SettingsAction(title: String, detail: String, icon: ImageVector, onClick: () -> Unit) {
+internal fun SettingsAction(title: String, detail: String, icon: ImageVector, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
         .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = title, onClick = onClick)
         .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1434,7 +1413,7 @@ private fun SettingsAction(title: String, detail: String, icon: ImageVector, onC
 }
 
 @Composable
-private fun SettingRow(title: String, subtitle: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
+internal fun SettingRow(title: String, subtitle: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, color = TextMain, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)

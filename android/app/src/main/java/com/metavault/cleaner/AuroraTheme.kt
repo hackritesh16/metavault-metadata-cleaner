@@ -55,6 +55,20 @@ private val themePalettes = linkedMapOf(
     "Monochrome" to derived(0xFF0C0C0C, 0xFFB8B8B8, 0xFFE2E2E2)
 )
 
+/** A palette built from one colour the user picked. */
+internal fun customPalette(argb: Int): ThemePalette {
+    val a = Color(argb).copy(alpha = 1f)
+    val soft = lerp(a, Color.White, 0.38f)
+    val b = lerp(Color(0xFF05060A), a, 0.10f)
+    fun tone(t: Float) = lerp(b, a, t)
+    return ThemePalette(
+        bg = b, surface1 = tone(0.10f), surface2 = tone(0.16f), surface3 = tone(0.22f), surface4 = tone(0.28f), bright = tone(0.34f),
+        accent = a, accentSoft = soft, accentTint = tone(0.40f),
+        line = lerp(tone(0.22f), Color(0xFFA7B4CC), 0.22f), lineStrong = lerp(tone(0.32f), Color(0xFFA7B4CC), 0.5f),
+        glowUpper = a, glowLower = soft
+    )
+}
+
 internal val AuroraThemeNames: List<String> = themePalettes.keys.toList()
 
 internal fun paletteFor(name: String): ThemePalette = themePalettes[name] ?: AuroraPalette0
@@ -65,6 +79,12 @@ internal object ActiveTheme {
         private set
     var name by mutableStateOf("Aurora")
         private set
+
+    /** Sets the theme name and palette together. [AppearanceState] uses this, so custom colours work too. */
+    fun set(themeName: String, colours: ThemePalette) {
+        name = themeName
+        palette = colours
+    }
 
     fun select(theme: String) {
         val resolved = if (theme in themePalettes) theme else "Aurora"
