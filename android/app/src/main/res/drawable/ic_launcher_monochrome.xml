@@ -1,32 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Single-colour version of the icon. Android 13+ tints it to match the user's wallpaper theme. -->
+<!-- Simplified one-colour MetaVault vault / document / shield for themed icons. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-
-    <!-- Outer glass rim -->
-    <path
-        android:pathData="M54,26 A28,28 0 1 1 54,82 A28,28 0 1 1 54,26 Z"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="2.4" />
-
-    <!-- Crosshair ticks -->
-    <path
-        android:pathData="M54,30 L54,39 M54,69 L54,78 M30,54 L39,54 M69,54 L78,54"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="3.2"
-        android:strokeLineCap="round" />
-
-    <!-- Lens ring -->
-    <path
-        android:pathData="M54,39 A15,15 0 1 1 54,69 A15,15 0 1 1 54,39 Z"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="3.4" />
-
-    <!-- Centre dot -->
-    <path
-        android:pathData="M54,49 A5,5 0 1 1 54,59 A5,5 0 1 1 54,49 Z"
-        android:fillColor="#FFFFFFFF" />
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M54,26 A28,28 0,1 1,54 82 A28,28 0,1 1,54 26 Z"
+        android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="2.5"/>
+    <path android:pathData="M43,38 L60,38 L67,45 L67,72 L43,72 Z"
+        android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="2.8"
+        android:strokeLineJoin="round"/>
+    <path android:pathData="M59,38 L59,46 L67,46 M48,50 L59,50 M48,56 L59,56 M48,62 L56,62"
+        android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="2.3"
+        android:strokeLineCap="round" android:strokeLineJoin="round"/>
+    <path android:pathData="M64,58 L79,63 L78,74 Q73,83 65,86 Q56,82 54,74 L54,63 Z"
+        android:fillColor="#FFFFFFFF"/>
+    <path android:pathData="M60,72 L64,76 L73,67"
+        android:fillColor="#00000000" android:strokeColor="#FF000000" android:strokeWidth="3.2"
+        android:strokeLineCap="round" android:strokeLineJoin="round"/>
 </vector>
