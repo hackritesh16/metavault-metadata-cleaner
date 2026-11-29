@@ -109,7 +109,7 @@ private fun supportShort(page: Page): Pair<String, Boolean> = when (page) {
     Page.PHOTOS -> "View · edit · clean" to true
     Page.VIDEOS -> "View only" to false
     Page.AUDIO -> "MP3 clean · others view only" to true
-    Page.PDFS -> "Not supported yet" to false
+    Page.PDFS -> "View · remove document metadata" to true
     else -> "DOCX · XLSX · PPTX clean" to true
 }
 
@@ -630,6 +630,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                     Page.CLEANER -> CleanerPage(
                                         fileName = fileName, mime = mime, hasFile = selectedUri != null,
                                         isImage = kind == MetadataEngine.Kind.IMAGE,
+                                        isPdf = kind == MetadataEngine.Kind.PDF,
                                         convert = convert, onConvert = { convert = it }, output = output, onOutput = { output = it },
                                         busy = busy, status = status, ready = readyBytes != null,
                                         onBatch = { batch.visible = true },
@@ -668,7 +669,8 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                                         }
                                                     }.onSuccess { (bytes, ext, note) ->
                                                         readyBytes = bytes
-                                                        outBase = fileName.substringBeforeLast('.', fileName)
+                                                        outBase = fileName.substringBeforeLast('.', fileName) +
+                                                            if (kind == MetadataEngine.Kind.PDF) "-clean" else ""
                                                         outExt = ext
                                                         // Metadata removal shows its own "Copy ready" card below. The
                                                         // compression "Save options" review is only for Resize & Compress.
@@ -1016,6 +1018,10 @@ private fun MetadataSection(
                 }
             }
         }
+        if (kind == MetadataEngine.Kind.PDF) {
+            Text("PDF cleaning removes document Info fields and catalog XMP only. Embedded files, page metadata and hidden document content may remain.",
+                color = Muted, style = MaterialTheme.typography.bodySmall)
+        }
         if (kind == MetadataEngine.Kind.IMAGE && locationMayBeHidden) {
             Text("Android may hide GPS location here. Optional location-metadata access reads location already stored in this photo; it does not track your device.", color = Warn, style = MaterialTheme.typography.bodySmall)
             AuroraTextButton(onClick = onLocationAccess, enabled = !busy && !inspecting) { Text("Allow location metadata") }
@@ -1040,7 +1046,7 @@ private fun MetadataSection(
 
 @Composable
 private fun CleanerPage(
-    fileName: String, mime: String, hasFile: Boolean, isImage: Boolean,
+    fileName: String, mime: String, hasFile: Boolean, isImage: Boolean, isPdf: Boolean,
     convert: Boolean, onConvert: (Boolean) -> Unit, output: String, onOutput: (String) -> Unit,
     busy: Boolean, status: String, ready: Boolean,
     onChangeFile: () -> Unit, onClean: () -> Unit, onBatch: () -> Unit, onTools: () -> Unit,
@@ -1057,7 +1063,7 @@ private fun CleanerPage(
             AuroraGlassCard {
                 Icon(Icons.Default.AutoAwesome, null, tint = AccentSoft, modifier = Modifier.size(30.dp))
                 Text("No file selected", color = TextMain, style = MaterialTheme.typography.titleMedium)
-                Text("Pick a photo, MP3 or Office file from Browse to get started.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                Text("Pick a photo, PDF, MP3 or Office document from Browse to get started.", color = Muted, style = MaterialTheme.typography.bodySmall)
                 AuroraGlassButton("Choose a file", Icons.Default.FolderOpen, onChangeFile)
             }
             return@Column
@@ -1089,7 +1095,8 @@ private fun CleanerPage(
                 }
             }
         }
-        AuroraGlassButton(if (busy) "Working…" else "Remove metadata", Icons.Default.AutoAwesome, onClean,
+        AuroraGlassButton(if (busy) "Working…" else if (isPdf) "Remove PDF metadata" else "Remove metadata",
+            Icons.Default.AutoAwesome, onClean,
             enabled = !busy, loading = busy)
         if (LocalMotionEnabled.current) {
             AnimatedVisibility(ready, enter = fadeIn(tween(240)), exit = fadeOut(tween(120))) { result() }
@@ -1212,8 +1219,8 @@ private fun AboutPage() {
         }
         AuroraGlassCard {
             InfoBullet("Originals stay safe", "Results are saved as a new file. Overwriting needs your confirmation and keeps a restorable backup.")
-            InfoBullet("What can be cleaned", "JPG, PNG and WEBP images, MP3 audio, and DOCX, XLSX and PPTX documents.")
-            InfoBullet("What cannot yet", "Video, other audio formats and PDF can be viewed or are unsupported, but are not cleaned in this build. Image cleaning covers supported EXIF, XMP, IPTC and container metadata blocks; embedded trailing content and invisible pixel watermarks are not removed.")
+            InfoBullet("What can be cleaned", "JPG, PNG and WEBP images, PDF document-level Info/XMP, MP3 audio, and DOCX, XLSX and PPTX documents.")
+            InfoBullet("What cannot yet", "Video and non-MP3 audio cleaning are unsupported. PDF cleaning covers document Info and catalog XMP only, not embedded objects, signatures, history or hidden document content. Images cover supported metadata blocks, not invisible pixel watermarks.")
         }
         Text("Android beta. Features are being developed incrementally.", color = Muted, style = MaterialTheme.typography.bodySmall)
     }
