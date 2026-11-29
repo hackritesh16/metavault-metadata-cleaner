@@ -54,11 +54,35 @@ jobs:
       - name: Build APK
         run: gradle -p android assembleDebug
 
-      - name: Upload debug APK
+      - name: Upload arm64-v8a APK
         uses: actions/upload-artifact@v4
         with:
-          name: MetaVault-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: MetaVault-debug-arm64-v8a
+          path: android/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload armeabi-v7a APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MetaVault-debug-armeabi-v7a
+          path: android/app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload x86_64 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MetaVault-debug-x86_64
+          path: android/app/build/outputs/apk/debug/app-x86_64-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload x86 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MetaVault-debug-x86
+          path: android/app/build/outputs/apk/debug/app-x86-debug.apk
           if-no-files-found: error
           retention-days: 14
 
@@ -85,7 +109,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: MetaVault-debug-apk
+          name: MetaVault-debug-x86_64
           path: apk
       - uses: actions/download-artifact@v4
         if: inputs.transform_tests
@@ -107,8 +131,8 @@ jobs:
           disable-animations: false
           script: |
             if [ "${{ inputs.transform_tests }}" = "true" ]; then bash android/qa/transform_tests.sh; fi
-            if [ "${{ inputs.motion_smoke }}" = "true" ]; then python3 android/qa/motion_smoke.py apk/app-debug.apk; fi
-            if [ "${{ inputs.viewer_smoke }}" = "true" ]; then python3 android/qa/block_viewer_smoke.py apk/app-debug.apk; fi
+            if [ "${{ inputs.motion_smoke }}" = "true" ]; then python3 android/qa/motion_smoke.py apk/app-x86_64-debug.apk; fi
+            if [ "${{ inputs.viewer_smoke }}" = "true" ]; then python3 android/qa/block_viewer_smoke.py apk/app-x86_64-debug.apk; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

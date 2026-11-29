@@ -11,9 +11,19 @@ With Gradle 8.9 installed, run from the repository root:
 gradle -p android assembleDebug testDebugUnitTest lintDebug
 ```
 
-Min SDK: 26. Compile/target SDK: 35. Debug APK:
-`android/app/build/outputs/apk/debug/app-debug.apk`.
-The Android APK Build GitHub workflow uploads `MetaVault-debug-apk` and runs unit tests.
+MetaVault supports Android 8.0 (API 26) and later and targets API 35.
+Each APK contains all features and the native codecs for one processor architecture.
+Download one artifact from the Android APK Build workflow and extract the APK to install it.
+
+| Device | GitHub Actions artifact |
+| --- | --- |
+| Most current Android phones | `MetaVault-debug-arm64-v8a` |
+| 32-bit ARM phones | `MetaVault-debug-armeabi-v7a` |
+| 64-bit Intel/AMD devices and x86_64 emulators | `MetaVault-debug-x86_64` |
+| 32-bit Intel devices and x86 emulators | `MetaVault-debug-x86` |
+
+For a connected device, `adb shell getprop ro.product.cpu.abi` prints the architecture to choose.
+Local builds write `android/app/build/outputs/apk/debug/app-<abi>-debug.apk`.
 
 ## Current features
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-adb install -r apk/app-debug.apk
+adb install -r apk/app-x86_64-debug.apk
 adb install -r test-apk/*.apk
 result=$(adb shell am instrument -w -r com.metavault.cleaner.test/androidx.test.runner.AndroidJUnitRunner)
 echo "$result"
