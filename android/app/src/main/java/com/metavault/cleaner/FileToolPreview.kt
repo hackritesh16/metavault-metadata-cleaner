@@ -11,8 +11,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.exifinterface.media.ExifInterface
 import java.io.ByteArrayOutputStream
@@ -34,6 +39,7 @@ internal fun readFileToolPreview(
     uri: Uri,
     type: FileFamily,
     mime: String,
+    imagePreviewEdge: Int = 384,
 ): FileToolPreview {
     val resolver = context.contentResolver
     return when {
@@ -41,7 +47,7 @@ internal fun readFileToolPreview(
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
             var sample = 1
-            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 384) sample *= 2
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > imagePreviewEdge) sample *= 2
             val image =
                 resolver.openInputStream(uri)?.use {
                     BitmapFactory.decodeStream(
@@ -204,14 +210,20 @@ private fun officeExcerpt(context: Context, uri: Uri): String? =
     }
 
 @Composable
-private fun rememberPreview(uri: Uri, type: FileFamily, mime: String): FileToolPreview? {
+internal fun rememberPreview(
+    uri: Uri,
+    type: FileFamily,
+    mime: String,
+    imagePreviewEdge: Int = 384,
+): FileToolPreview? {
     val context = LocalContext.current
-    var data by remember(uri, type, mime) { mutableStateOf<FileToolPreview?>(null) }
-    LaunchedEffect(uri, type, mime) {
+    var data by
+        remember(uri, type, mime, imagePreviewEdge) { mutableStateOf<FileToolPreview?>(null) }
+    LaunchedEffect(uri, type, mime, imagePreviewEdge) {
         data =
             withContext(Dispatchers.IO) {
                 try {
-                    readFileToolPreview(context, uri, type, mime)
+                    readFileToolPreview(context, uri, type, mime, imagePreviewEdge)
                 } catch (_: Exception) {
                     FileToolPreview("Preview unavailable")
                 }
@@ -227,11 +239,13 @@ internal fun ToolSource.supportsOperation(metadata: Boolean): Boolean =
 @Composable
 internal fun SelectedFilePreview(
     sources: List<ToolSource>,
+    index: Int,
+    select: (Int) -> Unit,
+    data: FileToolPreview?,
     plan: TransformPlan,
     valid: Boolean,
     errors: Map<Uri, String>,
 ) {
-    var index by rememberSaveable(sources) { mutableIntStateOf(0) }
     val source = sources.getOrElse(index) { sources.first() }
     if (sources.size > 1) {
         var expanded by remember { mutableStateOf(false) }
@@ -244,7 +258,7 @@ internal fun SelectedFilePreview(
                     DropdownMenuItem(
                         text = { Text(file.name) },
                         onClick = {
-                            index = i
+                            select(i)
                             expanded = false
                         },
                     )
@@ -253,7 +267,6 @@ internal fun SelectedFilePreview(
         }
     }
     val originalFamily = family(source.name, source.mime)
-    val data = rememberPreview(source.uri, originalFamily, source.mime)
     Text(source.name, style = MaterialTheme.typography.titleMedium)
     val format = source.ext.uppercase().ifBlank { source.mime.ifBlank { "Unknown format" } }
     Text(
@@ -282,7 +295,9 @@ internal fun SelectedFilePreview(
                 .getOrNull()
         if (dims != null)
             Text(
-                "Output · ${dims.first} × ${dims.second} px · ${plan.format(source.family).name}",
+                (if (plan.fitImageTarget && source.family == FileFamily.IMAGE) "Maximum"
+                else "Output") +
+                    " · ${dims.first} × ${dims.second} px · ${plan.format(source.family).name}",
                 color = AccentSoft,
             )
         else Text("Choose smaller dimensions for this file.", color = Warn)
@@ -294,22 +309,70 @@ internal fun SelectedFilePreview(
 
 @Composable
 internal fun ToolComparison(result: ToolResult) {
+    val originalFamily = family(result.source.name, result.source.mime)
+    val finalFamily = family("file." + result.ext, result.mime)
+    val original = rememberPreview(result.source.uri, originalFamily, result.source.mime)
+    val final = rememberPreview(Uri.fromFile(result.file), finalFamily, result.mime)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("Original" to result.source.uri, "Final" to Uri.fromFile(result.file))
-            .forEachIndexed { i, (label, uri) ->
-                val m = if (i == 0) result.source.mime else result.mime
-                val f =
-                    if (i == 0) family(result.source.name, result.source.mime)
-                    else family("file." + result.ext, m)
-                val data = rememberPreview(uri, f, m)
-                Column(Modifier.weight(1f)) {
-                    Text(label, style = MaterialTheme.typography.labelLarge)
-                    data?.bitmap?.let {
-                        Image(it.asImageBitmap(), label, Modifier.fillMaxWidth().height(94.dp))
-                    }
-                    Text(data?.text ?: "Loading…", style = MaterialTheme.typography.bodySmall)
+        listOf("Original" to original, "Final" to final).forEach { (label, data) ->
+            Column(Modifier.weight(1f)) {
+                Text(label, style = MaterialTheme.typography.labelLarge)
+                data?.bitmap?.let {
+                    Image(it.asImageBitmap(), label, Modifier.fillMaxWidth().height(94.dp))
                 }
+                Text(data?.text ?: "Loading…", style = MaterialTheme.typography.bodySmall)
             }
+        }
+    }
+    if (
+        originalFamily == FileFamily.IMAGE &&
+            finalFamily == FileFamily.IMAGE &&
+            original?.bitmap != null &&
+            final?.bitmap != null
+    ) {
+        var compare by
+            rememberSaveable(result.source.uri, result.file.path) { mutableStateOf(false) }
+        AuroraTextButton(onClick = { compare = !compare }) {
+            Text(if (compare) "Close split view" else "Compare image quality")
+        }
+        if (compare) {
+            val left =
+                rememberPreview(result.source.uri, originalFamily, result.source.mime, 1024)?.bitmap
+                    ?: original.bitmap
+            val right =
+                rememberPreview(Uri.fromFile(result.file), finalFamily, result.mime, 1024)?.bitmap
+                    ?: final.bitmap
+            var fraction by remember { mutableFloatStateOf(0.5f) }
+            Box(Modifier.fillMaxWidth().height(200.dp)) {
+                Image(right.asImageBitmap(), "Processed image", Modifier.fillMaxSize())
+                Image(
+                    left.asImageBitmap(),
+                    "Original on the left",
+                    Modifier.fillMaxSize().drawWithContent {
+                        clipRect(right = size.width * fraction) {
+                            drawRect(Bg)
+                            this@drawWithContent.drawContent()
+                        }
+                        val x = size.width * fraction
+                        drawLine(
+                            androidx.compose.ui.graphics.Color.White,
+                            Offset(x, 0f),
+                            Offset(x, size.height),
+                            1.dp.toPx(),
+                        )
+                    },
+                )
+            }
+            Text(
+                "Original on the left · Final on the right",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Slider(
+                value = fraction,
+                onValueChange = { fraction = it },
+                modifier = Modifier.semantics { contentDescription = "Comparison divider" },
+            )
+        }
     }
 }
 
@@ -393,12 +456,7 @@ internal fun FileSizeEstimate(source: ToolSource, plan: TransformPlan) {
                 runCatching {
                         val (w, h) = plan.dimensions(data.width, data.height)
                         val stream = ByteArrayOutputStream()
-                        val format =
-                            when (plan.image) {
-                                Output.PNG -> Bitmap.CompressFormat.PNG
-                                Output.WEBP -> Bitmap.CompressFormat.WEBP
-                                else -> Bitmap.CompressFormat.JPEG
-                            }
+                        val format = bitmapEncoder(plan.image, plan.quality)
                         if (sample.compress(format, plan.quality, stream))
                             (stream.size().toDouble() * w * h / sample.width / sample.height)
                                 .toLong()

@@ -100,7 +100,11 @@ jobs:
           path: android/app/build/outputs/apk/androidTest/debug/*.apk
 
   motion-smoke:
-    name: Android emulator smoke test (API 29, two cores)
+    name: Android emulator test (API ${{ matrix.api }}, two cores)
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ${{ fromJSON(inputs.transform_tests && '[29,34]' || '[29]') }}
     if: github.event_name == 'workflow_dispatch' && (inputs.motion_smoke || inputs.viewer_smoke || inputs.transform_tests)
     needs: build
     runs-on: ubuntu-latest
@@ -123,16 +127,16 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b # v2.35.0
         with:
-          api-level: 29
+          api-level: ${{ matrix.api }}
           arch: x86_64
-          target: default
+          target: ${{ matrix.api == 34 && 'google_apis' || 'default' }}
           cores: 2
           ram-size: 1536M
           disable-animations: false
           script: |
-            if [ "${{ inputs.transform_tests }}" = "true" ]; then bash android/qa/transform_tests.sh; fi
-            if [ "${{ inputs.motion_smoke }}" = "true" ]; then python3 android/qa/motion_smoke.py apk/app-x86_64-debug.apk; fi
-            if [ "${{ inputs.viewer_smoke }}" = "true" ]; then python3 android/qa/block_viewer_smoke.py apk/app-x86_64-debug.apk; fi
+            if [ "${{ inputs.transform_tests }}" = "true" ]; then bash android/qa/transform_tests.sh ${{ matrix.api }}; fi
+            if [ "${{ matrix.api }}" = 29 ] && [ "${{ inputs.motion_smoke }}" = "true" ]; then python3 android/qa/motion_smoke.py apk/app-x86_64-debug.apk; fi
+            if [ "${{ matrix.api }}" = 29 ] && [ "${{ inputs.viewer_smoke }}" = "true" ]; then python3 android/qa/block_viewer_smoke.py apk/app-x86_64-debug.apk; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

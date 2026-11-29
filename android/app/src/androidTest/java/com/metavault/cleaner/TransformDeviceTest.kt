@@ -75,6 +75,50 @@ class TransformDeviceTest {
     }
 
     @Test
+    fun optInFitsImagesToMeasuredBytesAndKeepsLosslessAlpha() {
+        val source = File(dir, "noise.png")
+        val bitmap = Bitmap.createBitmap(240, 160, Bitmap.Config.ARGB_8888)
+        val random = java.util.Random(917L)
+        val colors = IntArray(240 * 160) { random.nextInt() or (255 shl 24) }
+        colors[0] = 0
+        bitmap.setPixels(colors, 0, 240, 0, 0, 240, 160)
+        source.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bitmap.recycle()
+        val before = source.readBytes()
+        val fixed = process(source, TransformPlan(target = 3500L, image = Output.PNG))
+        Assert.assertTrue(fixed.file.length() > 3500)
+        val decoded = BitmapFactory.decodeFile(fixed.file.path)
+        val pixels = IntArray(colors.size)
+        decoded.getPixels(pixels, 0, 240, 0, 0, 240, 160)
+        Assert.assertArrayEquals(colors, pixels)
+        decoded.recycle()
+
+        val formats =
+            listOf(Output.PNG, Output.JPG, Output.WEBP) +
+                optionalImageEncoders().filter { it == Output.AVIF }
+        android.util.Log.i("MetaVaultImageTest", "Available test formats: $formats")
+        for (format in formats) {
+            val result =
+                process(
+                    source,
+                    TransformPlan(image = format, target = 3500L, fitImageTarget = true),
+                )
+            Assert.assertTrue("$format: ${result.file.length()}", result.file.length() in 1L..3500L)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(result.file.path, bounds)
+            Assert.assertEquals(format.mime, bounds.outMimeType)
+            Assert.assertTrue(bounds.outWidth in 1..239)
+            Assert.assertEquals(bounds.outWidth * 2.0 / 3, bounds.outHeight.toDouble(), 1.0)
+            Assert.assertTrue(result.detail.contains("${bounds.outWidth} × ${bounds.outHeight}"))
+        }
+        val tiny =
+            process(source, TransformPlan(target = 1, image = Output.PNG, fitImageTarget = true))
+        Assert.assertTrue(tiny.file.length() > 1)
+        Assert.assertEquals(1L, tiny.target)
+        Assert.assertArrayEquals(before, source.readBytes())
+    }
+
+    @Test
     fun transcodeThreeRealVideoContainersWithAudio() {
         val clip = File(dir, "clip.mp4")
         val session =

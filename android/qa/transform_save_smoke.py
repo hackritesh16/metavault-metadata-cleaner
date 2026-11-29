@@ -61,6 +61,7 @@ def run():
         select("Short edge · 720p ▾", tap=True, scroll=True)
         select("480p", tap=True)
         select("Image output · JPG ▾", scroll=True)
+        select("Selected image")
         assert initial == action_bounds(), "Primary action moved as settings scrolled"
         screenshot("resize-output.png")
         select("Resize / Compress", tap=True)
@@ -68,6 +69,8 @@ def run():
         select("Original")
         select("Final")
         select("640 × 480 px", scroll=True)
+        select("Compare image quality", tap=True, scroll=True)
+        select("Comparison divider", scroll=True)
         select("Save as new in folder (1)", tap=True, scroll=True)
         select('Allow access to "Downloads"', "Select", "Use this folder", "Select folder", tap=True)
         try:

@@ -2,6 +2,8 @@ package com.metavault.cleaner
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -14,11 +16,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectTapGestures
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -104,6 +106,7 @@ internal fun FileToolsDialog(model: FileToolsSession) {
         )
 
     var resize by rememberSaveable { mutableStateOf(Resize.PERCENT) }
+    var fitImages by rememberSaveable { mutableStateOf(false) }
     var percent by rememberSaveable { mutableStateOf("100") }
     var width by rememberSaveable { mutableStateOf("1280") }
     var height by rememberSaveable { mutableStateOf("720") }
@@ -137,6 +140,7 @@ internal fun FileToolsDialog(model: FileToolsSession) {
     val valid =
         (!visual ||
             when (resize) {
+                Resize.HEIGHT -> height.toIntOrNull() in 1..8192
                 Resize.PERCENT -> percent.toIntOrNull() in 1..400
                 Resize.PIXELS ->
                     width.toIntOrNull() in 1..8192 && (lock || height.toIntOrNull() in 1..8192)
@@ -157,20 +161,35 @@ internal fun FileToolsDialog(model: FileToolsSession) {
             pdf,
             metadata,
             compressPhotos,
+            fitImageTarget = fitImages && image != Output.PDF && targetValue != null && !metadata,
         )
     val remaining = model.results.filter { it.source.uri !in model.saved }
     val eligible = model.sources.any { it.supportsOperation(metadata) }
     val listState = rememberLazyListState()
+    var previewIndex by rememberSaveable(model.sources) { mutableIntStateOf(0) }
+    val source = model.sources.getOrNull(previewIndex)
+    val selectedPreview =
+        if (source != null && !model.reviewing && !model.busy)
+            rememberPreview(source.uri, family(source.name, source.mime), source.mime)
+        else null
+    val scrolled by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+        }
+    }
     LaunchedEffect(model.reviewing, model.sources) { listState.scrollToItem(0) }
-    // A full-screen layer in the activity window, not a Dialog. A Dialog has its own window whose system-bar
-    // and keyboard insets are not reliable, which pushed the pinned action button off the bottom of the screen.
-    // Here the activity's edge-to-edge insets apply: the list scrolls and the button stays above the navigation
+    // A full-screen layer in the activity window, not a Dialog. A Dialog has its own window whose
+    // system-bar
+    // and keyboard insets are not reliable, which pushed the pinned action button off the bottom of
+    // the screen.
+    // Here the activity's edge-to-edge insets apply: the list scrolls and the button stays above
+    // the navigation
     // bar, gesture area and keyboard.
     BackHandler { if (!model.busy) model.close() }
     Surface(
         color = Bg,
         contentColor = TextMain,
-        modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } },
+        modifier = Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures {} },
     ) {
         Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
             Column(
@@ -180,6 +199,11 @@ internal fun FileToolsDialog(model: FileToolsSession) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (scrolled && source?.family == FileFamily.IMAGE)
+                        selectedPreview?.bitmap?.let {
+                            Image(it.asImageBitmap(), "Selected image", Modifier.size(48.dp))
+                            Spacer(Modifier.width(8.dp))
+                        }
                     Text(
                         if (model.reviewing) "Save options" else "Resize & Compress",
                         Modifier.weight(1f),
@@ -225,7 +249,15 @@ internal fun FileToolsDialog(model: FileToolsSession) {
                                         color = Muted,
                                     )
                                 } else {
-                                    SelectedFilePreview(model.sources, plan, valid, model.errors)
+                                    SelectedFilePreview(
+                                        model.sources,
+                                        previewIndex,
+                                        { previewIndex = it },
+                                        selectedPreview,
+                                        plan,
+                                        valid,
+                                        model.errors,
+                                    )
                                 }
                                 AuroraOutlinedButton(onClick = { files.launch(arrayOf("*/*")) }) {
                                     Text(
@@ -276,6 +308,8 @@ internal fun FileToolsDialog(model: FileToolsSession) {
                                                     valueRange = 1f..400f,
                                                 )
                                             }
+                                            Resize.HEIGHT ->
+                                                NumberField("Height (px)", height, { height = it })
                                             Resize.PIXELS -> {
                                                 NumberField("Width (px)", width, { width = it })
                                                 Row {
@@ -306,7 +340,9 @@ internal fun FileToolsDialog(model: FileToolsSession) {
                                 item {
                                     SettingsCard("Compression") {
                                         if (
-                                            visual ||
+                                            FileFamily.VIDEO in groups ||
+                                                (FileFamily.IMAGE in groups &&
+                                                    image !in listOf(Output.PNG, Output.PDF)) ||
                                                 (!metadata &&
                                                     FileFamily.PDF in groups &&
                                                     pdf == Output.PDF &&
@@ -372,6 +408,23 @@ internal fun FileToolsDialog(model: FileToolsSession) {
                                             }
                                         }
                                         ToolChoice("Unit", listOf("KB", "MB"), unit) { unit = it }
+                                        if (FileFamily.IMAGE in groups && image == Output.PNG)
+                                            Text(
+                                                "PNG preserves pixel values at the chosen dimensions.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                            )
+                                        if (
+                                            targetValue != null &&
+                                                FileFamily.IMAGE in groups &&
+                                                image != Output.PDF
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Checkbox(fitImages, { fitImages = it })
+                                                Text(
+                                                    "Allow smaller image dimensions to meet target"
+                                                )
+                                            }
+                                        }
                                         if (target.isNotBlank() && targetValue == null)
                                             Text(
                                                 "Enter a positive size up to 512 MB.",

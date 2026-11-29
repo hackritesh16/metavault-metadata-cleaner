@@ -10,6 +10,8 @@ import androidx.heifwriter.HeifWriter
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 internal fun optionalImageEncoders(): Set<Output> {
     val types =
@@ -94,76 +96,136 @@ internal fun transformImage(
                 pdf.close()
             }
         } else {
-            val scratch = File.createTempFile("encode-", ".tmp", output.parentFile)
-            try {
-                searchQuality(
-                    plan.quality,
-                    if (plan.image == Output.PNG) null else plan.target,
-                    { q ->
-                        active()
-                        when (plan.image) {
-                            Output.HEIC -> {
-                                require(Build.VERSION.SDK_INT >= 28)
-                                HeifWriter.Builder(scratch.path, w, h, HeifWriter.INPUT_MODE_BITMAP)
-                                    .setQuality(q)
-                                    .build()
-                                    .use {
-                                        it.start()
-                                        it.addBitmap(bitmap)
-                                        it.stop(30_000)
-                                    }
-                            }
-                            Output.AVIF -> {
-                                require(Build.VERSION.SDK_INT >= 34)
-                                AvifWriter.Builder(scratch.path, w, h, AvifWriter.INPUT_MODE_BITMAP)
-                                    .setQuality(q)
-                                    .build()
-                                    .use {
-                                        it.start()
-                                        it.addBitmap(bitmap)
-                                        it.stop(30_000)
-                                    }
-                            }
-                            else -> {
-                                val encoder =
-                                    when (plan.image) {
-                                        Output.PNG -> Bitmap.CompressFormat.PNG
-                                        Output.WEBP ->
-                                            if (Build.VERSION.SDK_INT >= 30)
-                                                Bitmap.CompressFormat.WEBP_LOSSY
-                                            else Bitmap.CompressFormat.WEBP
-                                        Output.JPG,
-                                        Output.JPEG -> Bitmap.CompressFormat.JPEG
-                                        else -> error("Unsupported image encoder")
-                                    }
-                                scratch.outputStream().use {
-                                    check(bitmap.compress(encoder, q, it)) {
-                                        "Image encoding failed."
-                                    }
-                                }
-                            }
-                        }
-                        scratch.length()
-                    },
-                    {
-                        Files.copy(
-                            scratch.toPath(),
-                            output.toPath(),
-                            StandardCopyOption.REPLACE_EXISTING,
-                        )
-                    },
-                )
-            } finally {
-                scratch.delete()
-            }
-            val check = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(output.path, check)
-            require(check.outWidth == w && check.outHeight == h) {
-                "Cannot verify encoded image on this device."
-            }
+            return encodeForTarget(bitmap, output, plan, active)
         }
         return "$w × $h px · still image"
     } finally {
         bitmap.recycle()
     }
 }
+
+private fun encodeForTarget(
+    original: Bitmap,
+    output: File,
+    plan: TransformPlan,
+    active: () -> Unit,
+): String {
+    val scratch = File.createTempFile("encode-", ".tmp", output.parentFile)
+    val target = plan.target
+    val adaptive = plan.fitImageTarget && target != null
+    val lossless = plan.image == Output.PNG
+    var w = original.width
+    var h = original.height
+    var bestW = w
+    var bestH = h
+    var bestQuality = plan.quality
+    var bestBytes = Long.MAX_VALUE
+    try {
+        // Every retry scales the original pixels. Keep the best actual encoding on disk.
+        for (pass in 0..6) {
+            active()
+            val frame = if (pass == 0) original else Bitmap.createScaledBitmap(original, w, h, true)
+            var trialBytes = Long.MAX_VALUE
+            try {
+                searchQuality(
+                    plan.quality,
+                    if (lossless) null else target,
+                    trial = { q ->
+                        active()
+                        encodeStill(frame, plan.image, q, scratch)
+                        scratch.length()
+                    },
+                    keep = { encodedQuality ->
+                        trialBytes = scratch.length()
+                        if (trialBytes < bestBytes || (target != null && trialBytes <= target)) {
+                            Files.copy(
+                                scratch.toPath(),
+                                output.toPath(),
+                                StandardCopyOption.REPLACE_EXISTING,
+                            )
+                            bestBytes = trialBytes
+                            bestW = w
+                            bestH = h
+                            bestQuality = encodedQuality
+                        }
+                    },
+                    floor = if (adaptive) minOf(65, plan.quality) else 35,
+                )
+            } finally {
+                if (frame !== original) frame.recycle()
+            }
+            if (!adaptive || target == null || bestBytes <= target || (w == 1 && h == 1)) break
+            val factor = sqrt(target.toDouble() / trialBytes).coerceIn(0.1, 0.85)
+            val edge = maxOf(w, h)
+            val next = (edge * factor).roundToInt().coerceIn(1, edge - 1)
+            val scale = next.toDouble() / maxOf(original.width, original.height)
+            w = (original.width * scale).roundToInt().coerceAtLeast(1)
+            h = (original.height * scale).roundToInt().coerceAtLeast(1)
+        }
+        val check = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(output.path, check)
+        require(check.outWidth == bestW && check.outHeight == bestH) {
+            "Cannot verify encoded image on this device."
+        }
+        val qualityLabel = if (lossless) "Lossless PNG" else "Quality $bestQuality/100"
+        return "$bestW × $bestH px · $qualityLabel"
+    } finally {
+        scratch.delete()
+    }
+}
+
+private fun encodeStill(bitmap: Bitmap, format: Output, q: Int, scratch: File) {
+    when (format) {
+        Output.HEIC -> {
+            require(Build.VERSION.SDK_INT >= 28)
+            HeifWriter.Builder(
+                    scratch.path,
+                    bitmap.width,
+                    bitmap.height,
+                    HeifWriter.INPUT_MODE_BITMAP,
+                )
+                .setQuality(q)
+                .build()
+                .use {
+                    it.start()
+                    it.addBitmap(bitmap)
+                    it.stop(30_000)
+                }
+        }
+        Output.AVIF -> {
+            require(Build.VERSION.SDK_INT >= 34)
+            AvifWriter.Builder(
+                    scratch.path,
+                    bitmap.width,
+                    bitmap.height,
+                    AvifWriter.INPUT_MODE_BITMAP,
+                )
+                .setQuality(q)
+                .build()
+                .use {
+                    it.start()
+                    it.addBitmap(bitmap)
+                    it.stop(30_000)
+                }
+        }
+        else -> {
+            val encoder = bitmapEncoder(format, q)
+            scratch.outputStream().use {
+                check(bitmap.compress(encoder, q, it)) { "Image encoding failed." }
+            }
+        }
+    }
+}
+
+internal fun bitmapEncoder(format: Output, quality: Int): Bitmap.CompressFormat =
+    when (format) {
+        Output.JPG,
+        Output.JPEG -> Bitmap.CompressFormat.JPEG
+        Output.PNG -> Bitmap.CompressFormat.PNG
+        Output.WEBP ->
+            if (Build.VERSION.SDK_INT >= 30) {
+                if (quality == 100) Bitmap.CompressFormat.WEBP_LOSSLESS
+                else Bitmap.CompressFormat.WEBP_LOSSY
+            } else Bitmap.CompressFormat.WEBP
+        else -> error("Unsupported bitmap encoder.")
+    }

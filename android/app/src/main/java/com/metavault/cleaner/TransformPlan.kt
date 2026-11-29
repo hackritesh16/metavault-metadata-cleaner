@@ -29,6 +29,7 @@ internal enum class Output(val ext: String, val mime: String) {
 internal enum class Resize(val label: String) {
     PERCENT("Percentage"),
     PIXELS("Dimensions"),
+    HEIGHT("Height"),
     RESOLUTION("Resolution"),
 }
 
@@ -46,6 +47,7 @@ internal data class TransformPlan(
     val pdf: Output = Output.PDF,
     val metadataOnly: Boolean = false,
     val compressPdfPhotos: Boolean = false,
+    val fitImageTarget: Boolean = false,
 ) {
     fun format(family: FileFamily) =
         if (metadataOnly) Output.ORIGINAL
@@ -63,6 +65,7 @@ internal data class TransformPlan(
             when (resize) {
                 Resize.PERCENT -> percent.also { require(it in 1..400) } / 100.0
                 Resize.PIXELS -> width.also { require(it in 1..8192) }.toDouble() / w
+                Resize.HEIGHT -> height.also { require(it in 1..8192) }.toDouble() / h
                 Resize.RESOLUTION -> resolution.toDouble() / minOf(w, h)
             }
         fun scaled(n: Int) = (n * scale).roundToInt().coerceAtLeast(1)
@@ -121,29 +124,35 @@ internal fun comparison(before: Long, after: Long): String {
 }
 
 /** Each trial writes to the same scratch file; the caller retains the winner separately. */
-internal fun searchQuality(quality: Int, target: Long?, trial: (Int) -> Long, keep: () -> Unit) {
-    require(quality in 35..100 && (target == null || target > 0))
-    var best = Long.MAX_VALUE
+internal fun searchQuality(
+    quality: Int,
+    target: Long?,
+    trial: (Int) -> Long,
+    keep: (Int) -> Unit,
+    floor: Int = 35,
+) {
+    require(floor in 35..quality && quality <= 100 && (target == null || target > 0))
+    var bestBytes = Long.MAX_VALUE
+    var bestQuality = -1
     fun attempt(q: Int): Long {
         val bytes = trial(q)
         require(bytes > 0)
+        val fits = target == null || bytes <= target
         if (
-            target == null ||
-                best == Long.MAX_VALUE ||
-                (best > target && bytes < best) ||
-                (bytes <= target && best <= target && bytes > best)
+            bestQuality < 0 ||
+                (fits && (bestBytes > (target ?: Long.MAX_VALUE) || q > bestQuality)) ||
+                (!fits && bytes < bestBytes)
         ) {
-            keep()
-            best = bytes
+            keep(q)
+            bestBytes = bytes
+            bestQuality = q
         }
         return bytes
     }
-    if (target == null || attempt(quality) <= target) {
-        if (target == null) attempt(quality)
-        return
-    }
-    if (quality == 35 || attempt(35) >= target) return
-    var low = 36
+    val first = attempt(quality)
+    if (target == null || first <= target || quality == floor) return
+    if (attempt(floor) > target) return
+    var low = floor + 1
     var high = quality - 1
     while (low <= high) {
         val q = (low + high) / 2

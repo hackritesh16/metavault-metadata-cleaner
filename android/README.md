@@ -25,6 +25,12 @@ Download one artifact from the Android APK Build workflow and extract the APK to
 For a connected device, `adb shell getprop ro.product.cpu.abi` prints the architecture to choose.
 Local builds write `android/app/build/outputs/apk/debug/app-<abi>-debug.apk`.
 
+## Target-size image exports
+
+In Resize & Compress, choose an image format and a per-file KB or MB target. The app measures each encoding and keeps the highest tested quality that fits the chosen dimensions. For PNG, encoding is lossless at those dimensions. Enable **Allow smaller image dimensions to meet target** to let the app reduce pixel count if necessary. The review shows the actual dimensions and byte size, including results above target. AVIF export requires Android 14 or newer and a compatible device encoder.
+
+The target-size workflow was informed by ImageToolbox's Apache-2.0-licensed compressor and scaler. MetaVault implements it with its existing offline Android codecs. [ImageToolbox reference revision](https://github.com/T8RIN/ImageToolbox/tree/ec434476a3787b9c33162470560f2351f5f14d49)
+
 ## Current features
 
 - Home, Browse, Cleaner, History and Settings tabs, plus category screens.
