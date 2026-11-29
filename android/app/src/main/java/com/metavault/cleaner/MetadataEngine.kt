@@ -414,18 +414,21 @@ object MetadataEngine {
     /** Supported editable fields only; all other media formats stay view-only. */
     fun editableFields(kind: Kind): List<String> = when (kind) {
         Kind.MP3 -> Mp3Metadata.editable.keys.toList()
+        Kind.PDF -> PdfMetadata.editable
         else -> emptyList()
     }
 
     fun canEdit(context: Context, uri: Uri, name: String, mime: String): Boolean = when (kindOf(name, mime)) {
         Kind.IMAGE -> true
         Kind.MP3 -> Mp3Metadata.canEdit(load(context, uri))
+        Kind.PDF -> PdfMetadata.canEdit(context, load(context, uri))
         else -> false
     }
 
     fun edit(context: Context, uri: Uri, name: String, mime: String, edits: Map<String, String>): CleanResult =
         when (kindOf(name, mime)) {
             Kind.MP3 -> Mp3Metadata.edit(load(context, uri), edits)
+            Kind.PDF -> PdfMetadata.edit(context, load(context, uri), edits)
             else -> error("Metadata editing is not supported for this format")
         }
 
