@@ -70,7 +70,7 @@ internal object Mp3Metadata {
         val b1 = bytes[offset + 1].toInt() and 255
         val b2 = bytes[offset + 2].toInt() and 255
         return b0 == 255 && (b1 and 0xe0) == 0xe0 &&
-            (b1 and 0x18) != 0x18 && (b1 and 0x06) != 0 &&
+            (b1 and 0x18) != 0x08 && (b1 and 0x06) != 0 &&
             (b2 and 0xf0) != 0xf0 && (b2 and 0x0c) != 0x0c
     }
 
