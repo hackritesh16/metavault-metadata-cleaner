@@ -46,12 +46,16 @@ Every photo, song, or document can contain details you didn't intend to share. M
 
 The native Android image stripping path normally operates on metadata segments **without re-encoding image pixels**. A fallback path or an explicit format conversion may behave differently.
 
-### 🎵 Audio & 📄 documents
+### 🎵 Audio, 🎬 video & 📄 documents
 
-- **MP3:** remove supported ID3v1 and ID3v2 tags without modifying the audio frames. APE tags are not covered.
-- **DOCX / XLSX / PPTX:** remove supported core and application properties, such as author, title, keywords, company and manager.
-- **PDF:** inspect document Info fields (including custom keys) and document-level XMP; save a separate copy with those fields removed and verify the result.
-- **Other audio and video:** inspect metadata where the platform exposes it; cleaning is not yet supported.
+> [!NOTE]
+> The extra metadata editing below is in the **development feature branch** `feature/metavault-metadata-phase1-audio`, not necessarily in the public `main` APK. Check CI and device tests before relying on a build.
+
+- **MP3:** view ID3 tags, edit supported ID3v2.3 text/comment fields, and remove ID3v1/ID3v2 headers without re-encoding audio. APE and non-ID3 metadata are not removed.
+- **MP4 video:** view detected container tags; edit selected tags or remove container-level metadata using FFmpeg stream copy on compatible MP4 files (up to 64 MB). Other video formats remain view-only; codec/stream details and embedded or timed metadata are not scrubbed.
+- **DOCX / XLSX / PPTX:** view/edit supported Office core properties in unsigned OOXML packages; clean supported core and application properties. Body content, custom properties, revision history and embedded files may retain metadata.
+- **PDF:** view/edit document Info fields; clean Info and catalog XMP and verify a separate output. Signed/encrypted PDFs cannot be edited or cleaned.
+- **Other audio and video:** inspect metadata exposed by Android; editing and cleaning are unavailable.
 
 ### 🧩 Android experience
 
@@ -65,22 +69,24 @@ The native Android image stripping path normally operates on metadata segments *
 
 ## 📋 Format support
 
-| File type | Inspect | Clean | Notes |
-|:---|:---:|:---:|:---|
-| JPG / JPEG | ✅ | ✅ | Supported embedded metadata blocks |
-| PNG | ✅ | ✅ | Recognized ancillary metadata chunks |
-| WebP | ✅ | ✅ | EXIF / XMP / C2PA chunks |
-| MP3 | ✅ | ✅ | ID3v1 / ID3v2; not APE |
-| DOCX / XLSX / PPTX | ✅ | ✅ | **Partial** document-property cleaning |
-| Other audio / video | ◐ | ❌ | Platform-exposed fields only |
-| PDF | ✅ | ✅ | Document Info + catalog XMP only; no signed/encrypted PDFs |
+| File type | View | Edit | Remove | Limitations |
+|:---|:---:|:---:|:---:|:---|
+| JPG / JPEG | ✅ | ✅ | ✅ | Supported EXIF and embedded blocks |
+| PNG / WebP | ✅ | ✅ | ✅ | Selected EXIF edits; known ancillary metadata |
+| MP3 | ✅ | ◐ | ◐ | ID3v2.3 editor; ID3v1/v2 removal, not APE |
+| MP4 video | ✅ | ◐ | ◐ | Restricted MP4 codec/stream-copy remux only |
+| PDF | ✅ | ◐ | ◐ | Info edits, Info + catalog XMP removal; unsigned/unencrypted only |
+| DOCX / XLSX / PPTX | ✅ | ◐ | ◐ | Core property edits; core and app property removal |
+| Other audio / video | ◐ | ❌ | ❌ | Android platform-exposed fields only |
 
-**Legend:** ✅ Implemented in the Android source · ◐ Limited inspection · ❌ Not implemented.
+**Legend:** ✅ Supported Android implementation · ◐ Partial/format-dependent implementation · ❌ Not implemented. **The development-branch additions above require CI and device verification.**
 
 <details>
 <summary><b>Important accuracy & privacy notes</b></summary>
 
-- Office documents may retain creation/modification dates, revision history, and other information outside the properties MetaVault clears.
+- Office documents may retain creation/modification dates, custom fields, revision history, and other information outside the properties MetaVault clears.
+- MP4 remuxing does not strip stream-level or timed metadata; audio/video codecs are copied, not re-encoded, but the container structure may change.
+- Editing a PDF Info value does not synchronize its existing catalog XMP; older values may remain there.
 - Image metadata removal does not remove an invisible pixel watermark.
 - Conversion or fallback processing can alter image bytes, visual quality, transparency or output size.
 - Results depend on the file's actual structure; always verify important outputs before sharing.
