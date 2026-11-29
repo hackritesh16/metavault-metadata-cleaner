@@ -191,7 +191,7 @@ jobs:
             adb install metadata-apk/app-x86_64-debug.apk
             adb install metadata-tests/app-debug-androidTest.apk
             adb shell am instrument -w -r -e class com.metavault.cleaner.PdfMetadataInstrumentedTest,com.metavault.cleaner.Mp4MetadataInstrumentedTest com.metavault.cleaner.test/androidx.test.runner.AndroidJUnitRunner | tee metadata-report/roundtrip.txt
-            grep -E 'OK \\([0-9]+ tests?\\)' metadata-report/roundtrip.txt
+            grep -E 'OK \([0-9]+ tests?\)' metadata-report/roundtrip.txt
             ! grep -E 'FAILURES|INSTRUMENTATION_FAILED' metadata-report/roundtrip.txt
       - uses: actions/upload-artifact@v4
         if: always()
