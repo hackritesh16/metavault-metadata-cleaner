@@ -59,9 +59,25 @@ internal object Mp3Metadata {
         return out
     }
 
+    /**
+     * Require a plausible first MPEG audio frame before changing tags. An .mp3 suffix or
+     * valid ID3 header alone does not prove the file contains actual MPEG audio.
+     * This is a conservative header check, not a substitute for playback QA.
+     */
+    private fun hasAudioFrame(bytes: ByteArray, offset: Int): Boolean {
+        if (offset + 4 > bytes.size) return false
+        val b0 = bytes[offset].toInt() and 255
+        val b1 = bytes[offset + 1].toInt() and 255
+        val b2 = bytes[offset + 2].toInt() and 255
+        return b0 == 255 && (b1 and 0xe0) == 0xe0 &&
+            (b1 and 0x18) != 0x18 && (b1 and 0x06) != 0 &&
+            (b2 and 0xf0) != 0xf0 && (b2 and 0x0c) != 0x0c
+    }
+
     fun canEdit(bytes: ByteArray): Boolean = runCatching {
-        tag(bytes)?.let { frames(bytes, it) }
-        true
+        val current = tag(bytes)
+        current?.let { frames(bytes, it) }
+        hasAudioFrame(bytes, current?.end ?: 0)
     }.getOrDefault(false)
 
     private fun decode(bytes: ByteArray, comment: Boolean): String? {
@@ -131,6 +147,9 @@ internal object Mp3Metadata {
             "Only supported ID3 text fields can be edited"
         }
         val t = tag(bytes)
+        require(hasAudioFrame(bytes, t?.end ?: 0)) {
+            "This file does not begin with a supported MPEG audio frame; metadata editing is unavailable"
+        }
         val existing = if (t == null) emptyList() else frames(bytes, t)
         val replace = edits.keys.map { editable.getValue(it) }.toSet()
         require(existing.none { it.id in replace && it.flags != 0 }) {
