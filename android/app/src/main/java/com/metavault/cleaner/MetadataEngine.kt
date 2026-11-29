@@ -317,7 +317,17 @@ object MetadataEngine {
             val xml = String(data, Charsets.UTF_8)
             tags.forEach { tag ->
                 tagRegex(tag).find(xml)?.groupValues?.get(2)?.takeIf { it.isNotBlank() }
-                    ?.let { out += MetaField(tag.substringAfter(':'), unescape(it)) }
+                    ?.let {
+                        val label = when (tag) {
+                            "dc:creator" -> "Author"
+                            "dc:title" -> "Title"
+                            "dc:subject" -> "Subject"
+                            "cp:keywords" -> "Keywords"
+                            "dc:description" -> "Description"
+                            else -> tag.substringAfter(':')
+                        }
+                        out += MetaField(label, unescape(it))
+                    }
             }
         }
         return out
@@ -415,6 +425,7 @@ object MetadataEngine {
     fun editableFields(kind: Kind): List<String> = when (kind) {
         Kind.MP3 -> Mp3Metadata.editable.keys.toList()
         Kind.PDF -> PdfMetadata.editable
+        Kind.OFFICE -> OfficeMetadataEditor.editable
         else -> emptyList()
     }
 
@@ -422,6 +433,7 @@ object MetadataEngine {
         Kind.IMAGE -> true
         Kind.MP3 -> Mp3Metadata.canEdit(load(context, uri))
         Kind.PDF -> PdfMetadata.canEdit(context, load(context, uri))
+        Kind.OFFICE -> OfficeMetadataEditor.canEdit(load(context, uri), name.substringAfterLast('.', ""))
         else -> false
     }
 
@@ -429,6 +441,7 @@ object MetadataEngine {
         when (kindOf(name, mime)) {
             Kind.MP3 -> Mp3Metadata.edit(load(context, uri), edits)
             Kind.PDF -> PdfMetadata.edit(context, load(context, uri), edits)
+            Kind.OFFICE -> OfficeMetadataEditor.edit(load(context, uri), name.substringAfterLast('.', ""), edits)
             else -> error("Metadata editing is not supported for this format")
         }
 
@@ -484,7 +497,18 @@ object MetadataEngine {
         when (kindOf(name, mime)) {
             Kind.IMAGE -> cleanImage(context, load(context, uri))
             Kind.MP3 -> cleanMp3(load(context, uri))
-            Kind.OFFICE -> cleanOffice(load(context, uri))
+            Kind.OFFICE -> {
+                val original = load(context, uri)
+                val result = cleanOffice(original)
+                val mainPart = when (name.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
+                    "docx" -> "word/document.xml"
+                    "xlsx" -> "xl/workbook.xml"
+                    "pptx" -> "ppt/presentation.xml"
+                    else -> error("Unsupported Office document type")
+                }
+                verifyOfficeCopy(result.bytes, mainPart)
+                result
+            }
             Kind.PDF -> PdfMetadata.clean(context, load(context, uri))
             else -> null
         }
