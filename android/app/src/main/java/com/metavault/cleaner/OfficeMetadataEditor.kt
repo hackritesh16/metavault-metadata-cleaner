@@ -191,4 +191,25 @@ internal object OfficeMetadataEditor {
             "Verified edited Office core properties; document content and other ZIP parts were preserved. " +
                 "Custom properties, revision history and embedded content are not sanitized.")
     }
+
+    /** Reparse a cleaned OOXML copy and verify the document body and every non-property ZIP part. */
+    fun verifyClean(original: ByteArray, cleaned: ByteArray, extension: String) {
+        val before = readParts(original)
+        val after = readParts(cleaned)
+        require("[Content_Types].xml" in before.map { it.name } &&
+            documentPart(extension) in before.map { it.name }) {
+            "The original Office file does not match its extension"
+        }
+        check(before.size == after.size) { "Office ZIP part count changed during cleaning" }
+        before.zip(after).forEach { (source, result) ->
+            check(source.name == result.name && source.method == result.method) {
+                "Office ZIP part identity or compression changed"
+            }
+            if (source.name !in setOf(CORE, "docProps/app.xml")) {
+                check(source.bytes.contentEquals(result.bytes)) {
+                    "Office document content unexpectedly changed during metadata cleaning"
+                }
+            }
+        }
+    }
 }
