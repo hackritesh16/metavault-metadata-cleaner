@@ -121,4 +121,82 @@ internal object PdfMetadata {
                 output.delete()
             }
         }
+
+    internal val editable = listOf("Title", "Author", "Subject", "Keywords", "Creator", "Producer")
+
+    private fun readValue(info: PDDocumentInformation, label: String): String? = when (label) {
+        "Title" -> info.title
+        "Author" -> info.author
+        "Subject" -> info.subject
+        "Keywords" -> info.keywords
+        "Creator" -> info.creator
+        "Producer" -> info.producer
+        else -> null
+    }
+
+    private fun writeValue(info: PDDocumentInformation, label: String, value: String?) {
+        when (label) {
+            "Title" -> info.title = value
+            "Author" -> info.author = value
+            "Subject" -> info.subject = value
+            "Keywords" -> info.keywords = value
+            "Creator" -> info.creator = value
+            "Producer" -> info.producer = value
+            else -> error("Unsupported PDF document property")
+        }
+    }
+
+    internal fun canEdit(context: Context, bytes: ByteArray): Boolean = runCatching {
+        withDocument(context, bytes) { doc ->
+            !doc.isEncrypted && doc.signatureDictionaries.isEmpty()
+        }
+    }.getOrDefault(false)
+
+    /**
+     * Change only document-level /Info properties. Existing catalog XMP is retained and may
+     * contain conflicting older values; this is disclosed instead of claiming full anonymization.
+     */
+    internal fun edit(context: Context, bytes: ByteArray, edits: Map<String, String>): CleanResult {
+        require(edits.isNotEmpty() && edits.keys.all { it in editable }) {
+            "Only standard PDF document information is editable"
+        }
+        edits.values.forEach { require(it.length <= 4096 && '\u0000' !in it) { "Invalid PDF metadata value" } }
+        return withDocument(context, bytes) { doc ->
+            require(!doc.isEncrypted) { "Encrypted PDFs cannot be edited" }
+            require(doc.signatureDictionaries.isEmpty()) {
+                "Editing this signed PDF would invalidate its signature"
+            }
+            val information = doc.documentInformation
+            val previous = edits.mapValues { (key, _) -> readValue(information, key) }
+            edits.forEach { (key, value) -> writeValue(information, key, value.takeIf { it.isNotBlank() }) }
+            val pageCount = doc.numberOfPages
+            val hadXmp = doc.documentCatalog.metadata != null
+            val output = File.createTempFile("metavault-pdf-edited-", ".pdf", context.cacheDir)
+            try {
+                doc.save(output)
+                require(output.length() in 1..MetadataEngine.MAX_BYTES) {
+                    "Edited PDF exceeds the output-size limit"
+                }
+                PDDocument.load(output, memory(context)).use { verified ->
+                    check(verified.numberOfPages == pageCount) {
+                        "PDF page count changed after metadata editing"
+                    }
+                    check((verified.documentCatalog.metadata != null) == hadXmp) {
+                        "PDF XMP stream unexpectedly changed"
+                    }
+                    edits.forEach { (key, value) ->
+                        check(readValue(verified.documentInformation, key).orEmpty() == value) {
+                            "PDF edit verification failed for " + key
+                        }
+                    }
+                }
+                val changed = edits.count { (key, value) -> previous[key].orEmpty() != value }
+                CleanResult(output.readBytes(), changed, 0,
+                    "Verified document Info field updates and page count. Existing XMP may still " +
+                        "contain older values; attachments and page metadata were not changed.")
+            } finally {
+                output.delete()
+            }
+        }
+    }
 }
