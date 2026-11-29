@@ -313,6 +313,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     var inspecting by remember { mutableStateOf(false) }
     var inspectError by remember { mutableStateOf<String?>(null) }
     val editValues = remember { mutableStateMapOf<String, String>() }
+    var editAvailable by remember { mutableStateOf(false) }
     val hasLocationAccess = remember(reloadTick, metadataReloadTick) {
         Build.VERSION.SDK_INT < 29 || context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
     }
@@ -363,12 +364,19 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         fields = null
         inspectError = null
         editValues.clear()
+        editAvailable = false
         if (uri != null) {
             inspecting = true
-            runCatching { withContext(Dispatchers.IO) { MetadataEngine.inspect(context, originalUri(context, uri), fileName, mime) } }
-                .onSuccess { list ->
+            runCatching { withContext(Dispatchers.IO) {
+                val source = originalUri(context, uri)
+                MetadataEngine.inspect(context, source, fileName, mime) to
+                    MetadataEngine.canEdit(context, source, fileName, mime)
+            } }
+                .onSuccess { (list, canEdit) ->
                     fields = list
-                    list.forEach { f -> if (f.key in MetadataEngine.EDITABLE_IMAGE_TAGS) editValues[f.key] = f.value }
+                    editAvailable = canEdit
+                    val supported = MetadataEngine.EDITABLE_IMAGE_TAGS.keys + MetadataEngine.editableFields(MetadataEngine.kindOf(fileName, mime))
+                    list.forEach { f -> if (f.key in supported) editValues[f.key] = f.value }
                 }
                 .onFailure { inspectError = "Could not read metadata: ${it.message}" }
             inspecting = false
@@ -687,7 +695,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                                 kind = kind, mime = mime,
                                                 viewerBackground = { AuroraBackground({ 0f }, customPhotoBitmap, previewThemes) },
                                                 locationMayBeHidden = !hasLocationAccess,
-                                                edits = editValues, busy = busy,
+                                                edits = editValues, busy = busy, canEdit = editAvailable,
                                                 onLocationAccess = { locationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) },
                                                 onSaveEdits = {
                                                     val uri = selectedUri
@@ -696,14 +704,19 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                                         scope.launch {
                                                             runCatching {
                                                                 withContext(Dispatchers.IO) {
-                                                                    val edits = MetadataEngine.EDITABLE_IMAGE_TAGS.map { (label, tag) -> tag to editValues[label] }.toMap()
-                                                                    MetadataEngine.editImage(context, originalUri(context, uri), edits)
+                                                                    if (kind == MetadataEngine.Kind.IMAGE) {
+                                                                        val edits = MetadataEngine.EDITABLE_IMAGE_TAGS.map { (label, tag) -> tag to editValues[label] }.toMap()
+                                                                        MetadataEngine.editImage(context, originalUri(context, uri), edits)
+                                                                    } else {
+                                                                        val edits = MetadataEngine.editableFields(kind).associateWith { editValues[it] ?: "" }
+                                                                        MetadataEngine.edit(context, originalUri(context, uri), fileName, mime, edits)
+                                                                    }
                                                                 }
                                                             }.onSuccess { r ->
                                                                 readyBytes = r.bytes
                                                                 outBase = fileName.substringBeforeLast('.', fileName) + "-edited"
                                                                 outExt = fileName.substringAfterLast('.', "jpg")
-                                                                fileTools.reviewCleaned(uri, r.bytes, outBase, outExt, mime)
+                                                                if (kind == MetadataEngine.Kind.IMAGE) fileTools.reviewCleaned(uri, r.bytes, outBase, outExt, mime)
                                                                 lastAction = "Edited copy saved"
                                                                 status = "Edited copy prepared. Original is untouched. " + r.note
                                                             }.onFailure { status = "Could not edit metadata: ${it.message}" }
@@ -996,7 +1009,7 @@ private fun LibraryPage(
 private fun MetadataSection(
     uri: Uri?, fields: List<MetaField>?, inspecting: Boolean, inspectError: String?,
     kind: MetadataEngine.Kind, mime: String, locationMayBeHidden: Boolean, viewerBackground: @Composable () -> Unit,
-    edits: MutableMap<String, String>, busy: Boolean, onLocationAccess: () -> Unit, onSaveEdits: () -> Unit
+    edits: MutableMap<String, String>, busy: Boolean, canEdit: Boolean, onLocationAccess: () -> Unit, onSaveEdits: () -> Unit
 ) {
     if (uri == null) return
     if (kind == MetadataEngine.Kind.IMAGE || mime.startsWith("video/")) {
@@ -1028,16 +1041,20 @@ private fun MetadataSection(
         }
         if (kind == MetadataEngine.Kind.IMAGE) AdvancedMetadataEntry(uri, enabled = !busy, background = viewerBackground)
     }
-    if (kind == MetadataEngine.Kind.IMAGE && fields != null && inspectError == null) {
+    if (kind == MetadataEngine.Kind.MP3 && !canEdit && !inspecting && inspectError == null) {
+        Text("This MP3 uses tags that cannot be safely edited. You can still view metadata or remove supported ID3 tags.", color = Muted, style = MaterialTheme.typography.bodySmall)
+    }
+    if (canEdit && (kind == MetadataEngine.Kind.IMAGE || MetadataEngine.editableFields(kind).isNotEmpty()) && fields != null && inspectError == null) {
         AuroraGlassCard {
-            Text("Edit image metadata", color = TextMain, style = MaterialTheme.typography.titleMedium)
-            MetadataEngine.EDITABLE_IMAGE_TAGS.keys.forEach { label ->
+            Text(if (kind == MetadataEngine.Kind.IMAGE) "Edit image metadata" else "Edit supported metadata", color = TextMain, style = MaterialTheme.typography.titleMedium)
+            val labels = if (kind == MetadataEngine.Kind.IMAGE) MetadataEngine.EDITABLE_IMAGE_TAGS.keys.toList() else MetadataEngine.editableFields(kind)
+            labels.forEach { label ->
                 OutlinedTextField(
                     value = edits[label] ?: "", onValueChange = { edits[label] = it },
                     label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth()
                 )
             }
-            Text("Date format: 2026:11:11 14:30:00. An empty field removes that tag.", color = Muted, style = MaterialTheme.typography.bodySmall)
+            Text(if (kind == MetadataEngine.Kind.IMAGE) "Date format: 2026:11:11 14:30:00. An empty field removes that tag." else "Only supported ID3 text fields can be changed. Empty fields remove those tags. Original audio is preserved.", color = Muted, style = MaterialTheme.typography.bodySmall)
             AuroraGlassButton(if (busy) "Working…" else "Apply edits to a copy", Icons.Default.Edit, onSaveEdits,
                 primary = false, enabled = !busy)
         }
