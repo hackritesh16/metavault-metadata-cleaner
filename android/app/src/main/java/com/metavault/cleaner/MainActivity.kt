@@ -267,6 +267,8 @@ class MainActivity : ComponentActivity() {
 private fun MetaVaultApp(batch: BatchCleanerModel) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
+    // The 32-bit ARM and x86 builds keep the original lightweight glass UI.
+    val glassState = remember { if (supportsArm64LiquidGlass()) dev.chrisbanes.haze.HazeState() else null }
     val snackbar = remember { SnackbarHostState() }
     var page by remember { mutableStateOf(Page.HOME) }
     var customPhotoUri by remember { mutableStateOf(context.getSharedPreferences("metavault_ui", Context.MODE_PRIVATE).getString("background_photo", null)) }
@@ -537,6 +539,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     }
 
     AuroraTheme(photoBackground = customPhotoBitmap != null) {
+        CompositionLocalProvider(LocalFrostedGlass provides glassState) {
         BatchCleanerDialog(batch)
         requestedCategory?.let { requested ->
             AlertDialog(
@@ -566,8 +569,11 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
             )
         }
         Box(Modifier.fillMaxSize().background(Bg)) {
-            AuroraBackground(scrollOffset = { mainScrollState.value.toFloat() },
-                photo = customPhotoBitmap, showTheme = previewThemes || customPhotoBitmap != null)
+            // Sample the background once; the interactive glass controls stay above it.
+            Box(Modifier.fillMaxSize().frostedGlassSource()) {
+                AuroraBackground(scrollOffset = { mainScrollState.value.toFloat() },
+                    photo = customPhotoBitmap, showTheme = previewThemes || customPhotoBitmap != null)
+            }
             Scaffold(
                 containerColor = Color.Transparent,
                 contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
@@ -744,6 +750,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         }
         // Drawn last so it covers the main screen; it uses the activity window insets (see FileToolsDialog).
         FileToolsDialog(fileTools)
+        }
     }
 }
 
@@ -1271,7 +1278,7 @@ private fun StableGlassBottomBar(page: Page, enabled: Boolean, onPageSelected: (
         WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)), contentAlignment = Alignment.Center) {
         BoxWithConstraints(Modifier.widthIn(max = AuroraLayout.barMaxWidth).fillMaxWidth()
             .padding(horizontal = AuroraLayout.padding, vertical = AuroraLayout.small)
-            .auroraGlass(shape).padding(AuroraLayout.small)) {
+            .frostedGlassSurface(shape).auroraGlass(shape).padding(AuroraLayout.small)) {
             val tabWidth = (maxWidth / tabs.size).coerceAtLeast(AuroraLayout.touchTarget)
             val tooNarrow = maxWidth < AuroraLayout.touchTarget * tabs.size
             val overflow = if (tooNarrow)
@@ -1311,10 +1318,11 @@ private fun StableGlassBottomBar(page: Page, enabled: Boolean, onPageSelected: (
                     }
                 }
                 Box(Modifier.width(tabWidth * tabs.size).then(swipe)) {
-                    val pillFill = remember { Brush.verticalGradient(
-                        0f to Color.White.copy(alpha = 0.44f),
-                        0.42f to Color.White.copy(alpha = 0.17f),
-                        1f to Color.White.copy(alpha = 0.28f)
+                    val premiumLiquid = LocalFrostedGlass.current != null
+                    val pillFill = remember(premiumLiquid) { Brush.verticalGradient(
+                        0f to Color.White.copy(alpha = if (premiumLiquid) 0.50f else 0.44f),
+                        0.42f to Color.White.copy(alpha = if (premiumLiquid) 0.15f else 0.17f),
+                        1f to Color.White.copy(alpha = if (premiumLiquid) 0.30f else 0.28f)
                     ) }
                     Canvas(Modifier.matchParentSize().graphicsLayer()) {
                         val cell = size.width / tabs.size
