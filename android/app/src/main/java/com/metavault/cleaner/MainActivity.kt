@@ -378,7 +378,8 @@ private fun MetaVaultApp() {
             runCatching { withContext(Dispatchers.IO) { MetadataEngine.inspect(context, originalUri(context, uri), fileName, mime) } }
                 .onSuccess { list ->
                     fields = list
-                    list.forEach { f -> if (f.key in MetadataEngine.EDITABLE_IMAGE_TAGS || f.key in MetadataEngine.editableFields(MetadataEngine.kindOf(fileName, mime))) editValues[f.key] = f.value }
+                    list.forEach { f -> if (f.key in MetadataEngine.EDITABLE_IMAGE_TAGS || f.key in MetadataEngine.editableFields(MetadataEngine.kindOf(fileName, mime))) editValues[f.key] = f.value
+                    else MetadataEngine.editableFields(MetadataEngine.kindOf(fileName, mime)).firstOrNull { it.equals(f.key, ignoreCase = true) }?.let { editValues[it] = f.value } }
                 }
                 .onFailure { inspectError = "Could not read metadata: ${it.message}" }
             inspecting = false
