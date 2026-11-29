@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="android/app/src/main/res/drawable-nodpi/metavault_icon.png" alt="MetaVault app icon" width="96" />
+<img src=".github/assets/metavault-icon.webp" alt="MetaVault Aurora vault and shield icon" width="112" />
 
 <img src=".github/assets/metavault-banner.svg" alt="MetaVault — Clean, Protect, Stay Private" width="100%" />
 
