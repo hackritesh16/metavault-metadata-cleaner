@@ -33,7 +33,7 @@ object MetadataEngine {
     const val MAX_BYTES = 64L * 1024 * 1024
     private const val MAX_UNZIPPED = 512L * 1024 * 1024
 
-    enum class Kind { IMAGE, MP3, OFFICE, PDF, OTHER_MEDIA, UNSUPPORTED }
+    enum class Kind { IMAGE, MP3, OFFICE, PDF, MP4, OTHER_MEDIA, UNSUPPORTED }
 
     fun kindOf(name: String, mime: String): Kind {
         val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
@@ -42,6 +42,7 @@ object MetadataEngine {
             mime == "audio/mpeg" || ext == "mp3" -> Kind.MP3
             ext in setOf("docx", "xlsx", "pptx") -> Kind.OFFICE
             mime == "application/pdf" || ext == "pdf" -> Kind.PDF
+            mime == "video/mp4" || ext == "mp4" -> Kind.MP4
             mime.startsWith("audio/") || mime.startsWith("video/") -> Kind.OTHER_MEDIA
             else -> Kind.UNSUPPORTED
         }
@@ -426,6 +427,7 @@ object MetadataEngine {
         Kind.MP3 -> Mp3Metadata.editable.keys.toList()
         Kind.PDF -> PdfMetadata.editable
         Kind.OFFICE -> OfficeMetadataEditor.editable
+        Kind.MP4 -> Mp4Metadata.editable.keys.toList()
         else -> emptyList()
     }
 
@@ -434,6 +436,7 @@ object MetadataEngine {
         Kind.MP3 -> Mp3Metadata.canEdit(load(context, uri))
         Kind.PDF -> PdfMetadata.canEdit(context, load(context, uri))
         Kind.OFFICE -> OfficeMetadataEditor.canEdit(load(context, uri), name.substringAfterLast('.', ""))
+        Kind.MP4 -> Mp4Metadata.canEdit(context, load(context, uri))
         else -> false
     }
 
@@ -442,6 +445,7 @@ object MetadataEngine {
             Kind.MP3 -> Mp3Metadata.edit(load(context, uri), edits)
             Kind.PDF -> PdfMetadata.edit(context, load(context, uri), edits)
             Kind.OFFICE -> OfficeMetadataEditor.edit(load(context, uri), name.substringAfterLast('.', ""), edits)
+            Kind.MP4 -> Mp4Metadata.edit(context, load(context, uri), edits)
             else -> error("Metadata editing is not supported for this format")
         }
 
@@ -488,6 +492,11 @@ object MetadataEngine {
                 val platform = runCatching { inspectMedia(context, uri) }.getOrDefault(emptyList())
                 tags + platform.filterNot { p -> tags.any { it.key == p.key } }
             }
+            Kind.MP4 -> {
+                val embedded = Mp4Metadata.inspect(context, load(context, uri))
+                val platform = runCatching { inspectMedia(context, uri) }.getOrDefault(emptyList())
+                embedded + platform.filterNot { p -> embedded.any { it.key == p.key } }
+            }
             Kind.OTHER_MEDIA -> inspectMedia(context, uri)
             Kind.UNSUPPORTED -> emptyList()
         }
@@ -510,6 +519,7 @@ object MetadataEngine {
                 result
             }
             Kind.PDF -> PdfMetadata.clean(context, load(context, uri))
+            Kind.MP4 -> Mp4Metadata.clean(context, load(context, uri))
             else -> null
         }
 }
