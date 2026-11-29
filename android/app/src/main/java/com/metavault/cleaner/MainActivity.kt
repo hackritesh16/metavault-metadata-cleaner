@@ -107,7 +107,7 @@ private data class BackupEntry(val file: File, val name: String, val uriString: 
 /** One place that says what each category supports; used by the Browse cards and the gallery header. */
 private fun supportShort(page: Page): Pair<String, Boolean> = when (page) {
     Page.PHOTOS -> "View · edit · clean" to true
-    Page.VIDEOS -> "View only" to false
+    Page.VIDEOS -> "MP4 metadata · others view only" to true
     Page.AUDIO -> "MP3 clean · others view only" to true
     Page.PDFS -> "View · remove document metadata" to true
     else -> "DOCX · XLSX · PPTX clean" to true
@@ -1058,6 +1058,7 @@ private fun MetadataSection(
                 MetadataEngine.Kind.IMAGE -> "Date format: 2026:11:11 14:30:00. Empty values remove those image tags."
                 MetadataEngine.Kind.MP3 -> "Only standard ID3 text fields are edited. Other audio frames and tags are preserved."
                 MetadataEngine.Kind.PDF -> "Changes standard PDF document Info fields only. Existing XMP may still hold older values."
+                MetadataEngine.Kind.MP4 -> "Edits MP4 container tags with stream-copy remuxing; stream-level metadata may remain."
                 MetadataEngine.Kind.OFFICE -> "Changes Office core properties only. Document content and other properties are preserved."
                 else -> "Only supported metadata fields can be changed."
             }
