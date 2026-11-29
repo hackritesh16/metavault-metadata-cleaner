@@ -31,7 +31,7 @@ internal object Mp4Metadata {
         return brand in setOf("isom", "iso2", "mp41", "mp42", "avc1", "dash", "M4V ")
     }
 
-    private fun probe(file: File): Probe {
+    private fun probe(file: File, requireCopyable: Boolean = false): Probe {
         val args = arrayOf("-v", "error", "-protocol_whitelist", "file",
             "-format_whitelist", "mov", "-show_format", "-show_streams", "-of", "json", file.path)
         val session = FFprobeKit.executeWithArguments(args)
@@ -48,14 +48,16 @@ internal object Mp4Metadata {
             Track(stream.optString("codec_type"), stream.optString("codec_name"),
                 stream.optInt("width", 0), stream.optInt("height", 0))
         }
-        require(tracks.isNotEmpty() && tracks.any { it.kind == "video" } &&
-            tracks.all {
-                when (it.kind) {
-                    "video" -> it.codec in videoCodecs
-                    "audio" -> it.codec in audioCodecs
-                    else -> false
-                }
-            }) { "Only compatible MP4 video/audio streams are supported for safe stream copying" }
+        require(tracks.isNotEmpty() && tracks.any { it.kind == "video" }) {
+            "MP4 contains no video stream"
+        }
+        if (requireCopyable) require(tracks.all {
+            when (it.kind) {
+                "video" -> it.codec in videoCodecs
+                "audio" -> it.codec in audioCodecs
+                else -> false
+            }
+        }) { "Only compatible MP4 video/audio streams can be edited without re-encoding" }
         val metadata = linkedMapOf<String, String>()
         fmt.optJSONObject("tags")?.let { tags ->
             val names = tags.keys()
@@ -83,7 +85,7 @@ internal object Mp4Metadata {
     }
 
     fun canEdit(context: Context, bytes: ByteArray): Boolean =
-        runCatching { withInput(context, bytes) { probe(it) }; true }.getOrDefault(false)
+        runCatching { withInput(context, bytes) { probe(it, requireCopyable = true) }; true }.getOrDefault(false)
 
     fun inspect(context: Context, bytes: ByteArray): List<MetaField> =
         withInput(context, bytes) { input ->
@@ -106,7 +108,7 @@ internal object Mp4Metadata {
 
     private fun process(context: Context, bytes: ByteArray, edits: Map<String, String>?): CleanResult =
         withInput(context, bytes) { input ->
-            val before = probe(input)
+            val before = probe(input, requireCopyable = true)
             val out = File.createTempFile("metavault-mp4-output-", ".mp4", context.cacheDir)
             try {
                 val args = mutableListOf("-hide_banner", "-loglevel", "error", "-nostdin", "-y",
@@ -129,7 +131,7 @@ internal object Mp4Metadata {
                     "MP4 stream-copy remux failed; no edited file was created"
                 }
                 require(out.length() in 1..MetadataEngine.MAX_BYTES) { "Output MP4 exceeds 64 MB" }
-                val after = probe(out)
+                val after = probe(out, requireCopyable = true)
                 verifyTracks(before, after)
                 if (edits == null) {
                     val previousTags = before.tags.filterKeys { it !in structural }
