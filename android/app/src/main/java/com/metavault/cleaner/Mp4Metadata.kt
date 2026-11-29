@@ -1,0 +1,163 @@
+package com.metavault.cleaner
+
+import android.content.Context
+import com.antonkarpenko.ffmpegkit.FFmpegKit
+import com.antonkarpenko.ffmpegkit.FFprobeKit
+import com.antonkarpenko.ffmpegkit.ReturnCode
+import java.io.File
+import java.util.Locale
+import kotlin.math.abs
+import org.json.JSONObject
+
+/**
+ * Restricted metadata-only MP4 remux. Video/audio streams use -c copy (no transcoding).
+ * Unsupported codecs/streams, damaged inputs or failed verification never produce a copy.
+ * This processes container-level tags, NOT per-frame, embedded or stream-level metadata.
+ */
+internal object Mp4Metadata {
+    val editable = linkedMapOf(
+        "Title" to "title", "Artist" to "artist", "Album" to "album",
+        "Genre" to "genre", "Comment" to "comment", "Copyright" to "copyright"
+    )
+    private val structural = setOf("major_brand", "minor_version", "compatible_brands", "encoder")
+    private val videoCodecs = setOf("h264", "hevc", "mpeg4", "av1")
+    private val audioCodecs = setOf("aac", "mp3", "alac")
+    private data class Track(val kind: String, val codec: String, val width: Int, val height: Int)
+    private data class Probe(val duration: Double, val tracks: List<Track>, val tags: Map<String, String>)
+
+    private fun looksLikeMp4(bytes: ByteArray): Boolean {
+        if (bytes.size < 16 || String(bytes, 4, 4, Charsets.US_ASCII) != "ftyp") return false
+        val brand = String(bytes, 8, 4, Charsets.US_ASCII)
+        return brand in setOf("isom", "iso2", "mp41", "mp42", "avc1", "dash", "M4V ")
+    }
+
+    private fun probe(file: File): Probe {
+        val args = arrayOf("-v", "error", "-protocol_whitelist", "file",
+            "-format_whitelist", "mov", "-show_format", "-show_streams", "-of", "json", file.path)
+        val session = FFprobeKit.executeWithArguments(args)
+        require(ReturnCode.isSuccess(session.returnCode)) { "MP4 could not be inspected by FFprobe" }
+        val json = JSONObject(session.output ?: "")
+        val fmt = json.optJSONObject("format") ?: error("MP4 container metadata unavailable")
+        val duration = fmt.optString("duration").toDoubleOrNull()
+        require(duration != null && duration.isFinite() && duration in 0.001..14400.0) {
+            "Video must have a valid duration of up to four hours"
+        }
+        val streams = json.optJSONArray("streams") ?: error("MP4 streams unavailable")
+        val tracks = (0 until streams.length()).map { i ->
+            val stream = streams.getJSONObject(i)
+            Track(stream.optString("codec_type"), stream.optString("codec_name"),
+                stream.optInt("width", 0), stream.optInt("height", 0))
+        }
+        require(tracks.isNotEmpty() && tracks.any { it.kind == "video" } &&
+            tracks.all {
+                when (it.kind) {
+                    "video" -> it.codec in videoCodecs
+                    "audio" -> it.codec in audioCodecs
+                    else -> false
+                }
+            }) { "Only compatible MP4 video/audio streams are supported for safe stream copying" }
+        val metadata = linkedMapOf<String, String>()
+        fmt.optJSONObject("tags")?.let { tags ->
+            val names = tags.keys()
+            while (names.hasNext()) {
+                val key = names.next().lowercase(Locale.ROOT)
+                val value = tags.optString(key).trim()
+                if (value.isNotBlank()) metadata[key] = value
+            }
+        }
+        return Probe(duration, tracks, metadata)
+    }
+
+    private inline fun <T> withInput(context: Context, bytes: ByteArray, body: (File) -> T): T {
+        require(looksLikeMp4(bytes) && bytes.size <= MetadataEngine.MAX_BYTES) {
+            "Only MP4 containers up to 64 MB are supported"
+        }
+        val source = File.createTempFile("metavault-mp4-source-", ".mp4", context.cacheDir)
+        try {
+            source.writeBytes(bytes)
+            return body(source)
+        } finally {
+            source.delete()
+        }
+    }
+
+    fun canEdit(context: Context, bytes: ByteArray): Boolean =
+        runCatching { withInput(context, bytes) { probe(it) }; true }.getOrDefault(false)
+
+    fun inspect(context: Context, bytes: ByteArray): List<MetaField> =
+        withInput(context, bytes) { input ->
+            val tags = probe(input).tags
+            tags.filterKeys { it !in structural }.map { (key, value) ->
+                val label = editable.entries.firstOrNull { it.value == key }?.key
+                    ?: key.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
+                MetaField(label, value.take(500), key.contains("location"))
+            }
+        }
+
+    private fun verifyTracks(before: Probe, after: Probe) {
+        check(before.tracks == after.tracks) {
+            "MP4 stream verification failed: a codec, track or video dimension changed"
+        }
+        check(abs(before.duration - after.duration) <= maxOf(0.1, before.duration * 0.02)) {
+            "MP4 stream verification failed: duration changed"
+        }
+    }
+
+    private fun process(context: Context, bytes: ByteArray, edits: Map<String, String>?): CleanResult =
+        withInput(context, bytes) { input ->
+            val before = probe(input)
+            val out = File.createTempFile("metavault-mp4-output-", ".mp4", context.cacheDir)
+            try {
+                val args = mutableListOf("-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+                    "-protocol_whitelist", "file", "-format_whitelist", "mov",
+                    "-i", input.path, "-map", "0", "-c", "copy")
+                if (edits == null) {
+                    args += listOf("-map_metadata", "-1", "-map_chapters", "-1")
+                } else {
+                    args += listOf("-map_metadata", "0", "-map_chapters", "0")
+                    edits.forEach { (label, value) ->
+                        require(label in editable && value.length <= 4096 && '\u0000' !in value) {
+                            "Unsupported MP4 metadata field or invalid value"
+                        }
+                        args += listOf("-metadata", editable.getValue(label) + "=" + value)
+                    }
+                }
+                args += listOf("-f", "mp4", out.path)
+                val session = FFmpegKit.executeWithArguments(args.toTypedArray())
+                require(ReturnCode.isSuccess(session.returnCode)) {
+                    "MP4 stream-copy remux failed; no edited file was created"
+                }
+                require(out.length() in 1..MetadataEngine.MAX_BYTES) { "Output MP4 exceeds 64 MB" }
+                val after = probe(out)
+                verifyTracks(before, after)
+                if (edits == null) {
+                    val previousTags = before.tags.filterKeys { it !in structural }
+                    check(previousTags.keys.none { key -> after.tags[key].orEmpty().isNotBlank() }) {
+                        "MP4 metadata verification failed; container tags remain"
+                    }
+                } else {
+                    edits.forEach { (label, value) ->
+                        val got = after.tags[editable.getValue(label)].orEmpty()
+                        check(got == value) { "MP4 metadata edit verification failed: " + label }
+                    }
+                }
+                CleanResult(out.readBytes(),
+                    if (edits == null) before.tags.count { it.key !in structural } else edits.size,
+                    0,
+                    "Verified MP4 container metadata " + if (edits == null) "removal" else "edits" +
+                        ". Video/audio streams were copied without re-encoding. Stream-level, " +
+                        "embedded and timed metadata may remain.")
+            } finally {
+                out.delete()
+            }
+        }
+
+    fun edit(context: Context, bytes: ByteArray, edits: Map<String, String>): CleanResult {
+        require(edits.isNotEmpty() && edits.keys.all { it in editable }) {
+            "No supported MP4 metadata fields selected"
+        }
+        return process(context, bytes, edits)
+    }
+
+    fun clean(context: Context, bytes: ByteArray): CleanResult = process(context, bytes, null)
+}
