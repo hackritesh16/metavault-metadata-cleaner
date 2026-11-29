@@ -26,13 +26,14 @@ class CleanResult(val bytes: ByteArray, val removed: Int, val remaining: Int, va
  *  - WEBP: EXIF, XMP and C2PA chunks (C2PA details are listed).
  * Other formats: MP3 (ID3v2/ID3v1), DOCX/XLSX/PPTX (docProps).
  * View-only: other audio/video via MediaMetadataRetriever.
- * Not implemented: PDF, video/audio cleaning other than MP3, invisible pixel watermarks (not metadata).
+ * PDF: inspect/clean document Info and catalog XMP (not page objects or attachments).
+ * Not implemented: video/audio cleaning other than MP3, invisible pixel watermarks (not metadata).
  */
 object MetadataEngine {
     const val MAX_BYTES = 64L * 1024 * 1024
     private const val MAX_UNZIPPED = 512L * 1024 * 1024
 
-    enum class Kind { IMAGE, MP3, OFFICE, OTHER_MEDIA, UNSUPPORTED }
+    enum class Kind { IMAGE, MP3, OFFICE, PDF, OTHER_MEDIA, UNSUPPORTED }
 
     fun kindOf(name: String, mime: String): Kind {
         val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
@@ -40,6 +41,7 @@ object MetadataEngine {
             mime in setOf("image/jpeg", "image/png", "image/webp") || ext in setOf("jpg", "jpeg", "png", "webp") -> Kind.IMAGE
             mime == "audio/mpeg" || ext == "mp3" -> Kind.MP3
             ext in setOf("docx", "xlsx", "pptx") -> Kind.OFFICE
+            mime == "application/pdf" || ext == "pdf" -> Kind.PDF
             mime.startsWith("audio/") || mime.startsWith("video/") -> Kind.OTHER_MEDIA
             else -> Kind.UNSUPPORTED
         }
@@ -471,6 +473,7 @@ object MetadataEngine {
         when (kindOf(name, mime)) {
             Kind.IMAGE -> inspectImage(load(context, uri))
             Kind.OFFICE -> inspectOffice(load(context, uri))
+            Kind.PDF -> PdfMetadata.inspect(context, load(context, uri))
             Kind.MP3, Kind.OTHER_MEDIA -> inspectMedia(context, uri)
             Kind.UNSUPPORTED -> emptyList()
         }
@@ -481,6 +484,7 @@ object MetadataEngine {
             Kind.IMAGE -> cleanImage(context, load(context, uri))
             Kind.MP3 -> cleanMp3(load(context, uri))
             Kind.OFFICE -> cleanOffice(load(context, uri))
+            Kind.PDF -> PdfMetadata.clean(context, load(context, uri))
             else -> null
         }
 }
