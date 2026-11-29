@@ -51,6 +51,8 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
+    // Haze 1.1.0 matches the app's Kotlin 2.0.21 compiler; activated on ARM64 only.
+    implementation("dev.chrisbanes.haze:haze:1.1.0")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("com.antonkarpenko:ffmpeg-kit-video:2.1.0")
