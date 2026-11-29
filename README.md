@@ -50,6 +50,7 @@ The native Android image stripping path normally operates on metadata segments *
 
 - **MP3:** remove supported ID3v1 and ID3v2 tags without modifying the audio frames. APE tags are not covered.
 - **DOCX / XLSX / PPTX:** remove supported core and application properties, such as author, title, keywords, company and manager.
+- **PDF:** inspect document Info fields (including custom keys) and document-level XMP; save a separate copy with those fields removed and verify the result.
 - **Other audio and video:** inspect metadata where the platform exposes it; cleaning is not yet supported.
 
 ### 🧩 Android experience
@@ -59,6 +60,8 @@ The native Android image stripping path normally operates on metadata segments *
 - Inspect metadata and sensitive-field indicators before cleaning.
 - Select files with Android's **Storage Access Framework**.
 - Save a cleaned file as a new copy; optional original-file replacement requires an explicit action and backup handling.
+
+**PDF scope:** Document-level Info and catalog XMP only. Saving can change file structure; embedded attachments, object-level metadata, comments, hidden content and older revisions may still contain sensitive data. Signed PDFs cannot be safely rewritten, and encrypted PDFs are not supported. This is not a document-redaction tool.
 
 ## 📋 Format support
 
@@ -70,7 +73,7 @@ The native Android image stripping path normally operates on metadata segments *
 | MP3 | ✅ | ✅ | ID3v1 / ID3v2; not APE |
 | DOCX / XLSX / PPTX | ✅ | ✅ | **Partial** document-property cleaning |
 | Other audio / video | ◐ | ❌ | Platform-exposed fields only |
-| PDF | ❌ | ❌ | Planned |
+| PDF | ✅ | ✅ | Document Info + catalog XMP only; no signed/encrypted PDFs |
 
 **Legend:** ✅ Implemented in the Android source · ◐ Limited inspection · ❌ Not implemented.
 
@@ -179,7 +182,8 @@ metavault-metadata-cleaner/
 
 ## 🗺️ Roadmap
 
-- [ ] PDF metadata cleaning with robust verification
+- [x] PDF document Info + catalog XMP inspection and removal with verification
+- [ ] Deeper PDF metadata coverage (pages, embedded objects) and device testing
 - [ ] More video and audio cleaning formats
 - [ ] Broader Office-document metadata coverage
 - [ ] Automated before/after metadata verification and safety tests
