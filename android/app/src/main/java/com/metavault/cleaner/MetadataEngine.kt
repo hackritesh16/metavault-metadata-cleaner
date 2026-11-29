@@ -461,7 +461,7 @@ object MetadataEngine {
     val EDITABLE_MP3_FIELDS = listOf("Title", "Artist", "Album", "Year", "Genre", "Comment")
 
     private fun xmlEscape(s: String) = s.replace("&", "&amp;").replace("<", "&lt;")
-        .replace(">", "&gt;").replace("\\"", "&quot;").replace("'", "&apos;")
+        .replace(34.toChar().toString(), "&quot;").replace("'", "&apos;")
 
     /** Only the requested Office core properties are modified; document contents are unchanged. */
     internal fun editOffice(bytes: ByteArray, edits: Map<String, String>): CleanResult {
