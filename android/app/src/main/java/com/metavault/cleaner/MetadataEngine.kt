@@ -339,6 +339,9 @@ object MetadataEngine {
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zout ->
             forEachZipEntry(bytes) { srcEntry, data ->
+                require(!srcEntry.name.startsWith("_xmlsignatures/", ignoreCase = true)) {
+                    "Signed Office documents cannot be safely cleaned because signatures would be invalidated"
+                }
                 val tags = when (srcEntry.name) { CORE -> CORE_TAGS; APP -> APP_TAGS; else -> emptyList() }
                 var payload = data
                 if (tags.isNotEmpty()) {
@@ -522,6 +525,7 @@ object MetadataEngine {
                     else -> error("Unsupported Office document type")
                 }
                 verifyOfficeCopy(result.bytes, mainPart)
+                OfficeMetadataEditor.verifyClean(original, result.bytes, name.substringAfterLast('.', ""))
                 result
             }
             Kind.PDF -> PdfMetadata.clean(context, load(context, uri))
