@@ -49,4 +49,28 @@ class PdfMetadataInstrumentedTest {
         }
         assertTrue(PdfMetadata.inspect(context, cleaned.bytes).isEmpty())
     }
+
+    @Test
+    fun editPdfInfo_verifiesNewValuesAndPreservesPageCount() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        PDFBoxResourceLoader.init(context)
+        val original = ByteArrayOutputStream()
+        PDDocument().use { document ->
+            document.addPage(PDPage())
+            document.documentInformation.title = "Old title"
+            document.documentInformation.author = "Old author"
+            document.save(original)
+        }
+        val edited = PdfMetadata.edit(context, original.toByteArray(),
+            mapOf("Title" to "New title", "Author" to "New author"))
+        assertEquals("New title", PdfMetadata.inspect(context, edited.bytes)
+            .first { it.key == "Title" }.value)
+        PDDocument.load(edited.bytes).use { result ->
+            assertEquals(1, result.numberOfPages)
+            assertEquals("New author", result.documentInformation.author)
+        }
+        PDDocument.load(original.toByteArray()).use { untouched ->
+            assertEquals("Old title", untouched.documentInformation.title)
+        }
+    }
 }
