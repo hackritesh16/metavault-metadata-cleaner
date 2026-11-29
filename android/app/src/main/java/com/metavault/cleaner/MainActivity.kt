@@ -664,7 +664,8 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                                         readyBytes = bytes
                                                         outBase = fileName.substringBeforeLast('.', fileName)
                                                         outExt = ext
-                                                        fileTools.reviewCleaned(uri, bytes, outBase, ext, if (isImageExt(ext)) mimeForExt(ext) else mime)
+                                                        // Metadata removal shows its own "Copy ready" card below. The
+                                                        // compression "Save options" review is only for Resize & Compress.
                                                         lastAction = "Clean copy saved"
                                                         status = "Cleaned copy prepared. Original is untouched. " + note
                                                     }.onFailure { status = "Could not clean file: ${it.message}" }
