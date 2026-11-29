@@ -47,6 +47,12 @@ class Mp3MetadataTest {
         assertTrue(cleaned.bytes.contentEquals(audio))
     }
 
+    @Test fun fakeMp3WithoutMpegAudioCannotBeEdited() {
+        val fake = "ID3 is not an audio stream".toByteArray()
+        assertFalse(Mp3Metadata.canEdit(fake))
+        assertFalse(Mp3Metadata.canEdit(ByteArray(300) { 0x55.toByte() }))
+    }
+
     @Test fun invalidAndV24TagsAreNotEditable() {
         val invalid = byteArrayOf(73, 68, 51, 3, 0, 0, 127, 127, 127, 127) + audio
         assertFalse(Mp3Metadata.canEdit(invalid))
