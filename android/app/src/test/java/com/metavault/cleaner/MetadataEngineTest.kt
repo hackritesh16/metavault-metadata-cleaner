@@ -12,6 +12,36 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MetadataEngineTest {
+
+    @Test
+    fun editMp3_writesTitleAndPreservesAudio() {
+        val audio = ByteArray(128) { 0x55.toByte() }
+        val result = MetadataEngine.editMp3(audio, mapOf("Title" to "New title", "Artist" to "Singer"))
+        assertTrue(result.bytes.copyOfRange(result.bytes.size - audio.size, result.bytes.size).contentEquals(audio))
+        assertEquals("ID3", String(result.bytes, 0, 3, Charsets.US_ASCII))
+        assertTrue(result.bytes.size > audio.size)
+    }
+
+    @Test
+    fun editOffice_changesCorePropertiesWithoutTouchingContent() {
+        val core = "<cp:coreProperties xmlns:cp=\\"x\\" xmlns:dc=\\"y\\"><dc:title>Old</dc:title><dc:creator>Alice</dc:creator></cp:coreProperties>"
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { z ->
+            z.putNextEntry(ZipEntry("docProps/core.xml")); z.write(core.toByteArray()); z.closeEntry()
+            z.putNextEntry(ZipEntry("word/document.xml")); z.write("Keep this text".toByteArray()); z.closeEntry()
+        }
+        val result = MetadataEngine.editOffice(out.toByteArray(), mapOf("Title" to "New", "Author" to "Bob"))
+        val entries = mutableMapOf<String, String>()
+        ZipInputStream(ByteArrayInputStream(result.bytes)).use { zin ->
+            var e = zin.nextEntry
+            while (e != null) { entries[e.name] = String(zin.readBytes()); e = zin.nextEntry }
+        }
+        assertTrue(entries.getValue("docProps/core.xml").contains("<dc:title>New</dc:title>"))
+        assertTrue(entries.getValue("docProps/core.xml").contains("<dc:creator>Bob</dc:creator>"))
+        assertEquals("Keep this text", entries.getValue("word/document.xml"))
+    }
+
+
     @Test
     fun kindOf_detectsFormats() {
         assertEquals(MetadataEngine.Kind.IMAGE, MetadataEngine.kindOf("a.JPG", "application/octet-stream"))
