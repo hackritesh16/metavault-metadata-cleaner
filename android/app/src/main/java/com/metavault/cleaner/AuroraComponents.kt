@@ -72,7 +72,7 @@ internal fun AuroraGlassButton(
     val pressed by interaction.collectIsPressedAsState()
     val shape = AuroraLayout.buttonShape
     Button(onClick = onClick, enabled = enabled, interactionSource = interaction, shape = shape,
-        modifier = Modifier.fillMaxWidth().heightIn(min = AuroraLayout.actionHeight).auroraGlass(shape),
+        modifier = Modifier.fillMaxWidth().heightIn(min = AuroraLayout.actionHeight).frostedGlassSurface(shape).auroraGlass(shape),
         colors = ButtonDefaults.buttonColors(
             containerColor = Color.White.copy(alpha = if (pressed) 0.13f else if (primary) 0.055f else 0f),
             contentColor = TextMain, disabledContainerColor = Color.Transparent, disabledContentColor = Muted),
@@ -88,7 +88,7 @@ internal fun AuroraGlassButton(
 
 @Composable
 internal fun AuroraStatusChip(label: String, indicator: Color, modifier: Modifier = Modifier) {
-    Row(modifier.auroraGlass(AuroraLayout.pill).padding(horizontal = AuroraLayout.gap, vertical = AuroraLayout.compact),
+    Row(modifier.frostedGlassSurface(AuroraLayout.pill).auroraGlass(AuroraLayout.pill).padding(horizontal = AuroraLayout.gap, vertical = AuroraLayout.compact),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AuroraLayout.compact)) {
         Spacer(Modifier.size(7.dp).background(indicator, CircleShape))
         Text(label, color = TextMain, style = TechnicalLabel)
