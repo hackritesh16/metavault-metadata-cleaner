@@ -90,11 +90,19 @@ jobs:
       - name: Run unit tests
         run: gradle -p android testDebugUnitTest
 
-      # Compile the new PDF round-trip Android test on its feature branch. This catches
-      # Android-specific API errors even before a manual emulator test is run.
-      - name: Compile PDF metadata device tests
-        if: github.ref == 'refs/heads/feature/pdf-metadata-view-clean'
+      # Compile the real PDF and MP4 metadata round-trip tests before emulator execution.
+      - name: Compile metadata device tests
+        if: github.ref == 'refs/heads/feature/pdf-metadata-view-clean' || github.ref == 'refs/heads/feature/metavault-metadata-phase1-audio'
         run: gradle -p android assembleDebugAndroidTest
+
+      - name: Upload metadata device test APK
+        if: github.ref == 'refs/heads/feature/metavault-metadata-phase1-audio'
+        uses: actions/upload-artifact@v4
+        with:
+          name: metavault-metadata-tests
+          path: android/app/build/outputs/apk/androidTest/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Build file conversion instrumentation tests
         if: inputs.transform_tests
@@ -148,4 +156,46 @@ jobs:
         with:
           name: motion-frame-stats
           path: motion-report/
+          if-no-files-found: ignore
+
+  metadata-device:
+    name: Metadata round-trip (Android API 29)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/metavault-metadata-phase1-audio'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: MetaVault-debug-x86_64
+          path: metadata-apk
+      - uses: actions/download-artifact@v4
+        with:
+          name: metavault-metadata-tests
+          path: metadata-tests
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b
+        with:
+          api-level: 29
+          arch: x86_64
+          target: default
+          cores: 2
+          ram-size: 1536M
+          script: |
+            mkdir -p metadata-report
+            adb install metadata-apk/app-x86_64-debug.apk
+            adb install metadata-tests/app-debug-androidTest.apk
+            adb shell am instrument -w -r -e class com.metavault.cleaner.PdfMetadataInstrumentedTest,com.metavault.cleaner.Mp4MetadataInstrumentedTest com.metavault.cleaner.test/androidx.test.runner.AndroidJUnitRunner | tee metadata-report/roundtrip.txt
+            grep -E 'OK \\([0-9]+ tests?\\)' metadata-report/roundtrip.txt
+            ! grep -E 'FAILURES|INSTRUMENTATION_FAILED' metadata-report/roundtrip.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: metadata-roundtrip-report
+          path: metadata-report/
           if-no-files-found: ignore
