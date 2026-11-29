@@ -26,13 +26,13 @@ class CleanResult(val bytes: ByteArray, val removed: Int, val remaining: Int, va
  *  - WEBP: EXIF, XMP and C2PA chunks (C2PA details are listed).
  * Other formats: MP3 (ID3v2/ID3v1), DOCX/XLSX/PPTX (docProps).
  * View-only: other audio/video via MediaMetadataRetriever.
- * Not implemented: PDF, video/audio cleaning other than MP3, invisible pixel watermarks (not metadata).
+ * Not implemented: video/audio cleaning other than MP3, invisible pixel watermarks (not metadata).
  */
 object MetadataEngine {
     const val MAX_BYTES = 64L * 1024 * 1024
     private const val MAX_UNZIPPED = 512L * 1024 * 1024
 
-    enum class Kind { IMAGE, MP3, OFFICE, OTHER_MEDIA, UNSUPPORTED }
+    enum class Kind { IMAGE, MP3, OFFICE, PDF, OTHER_MEDIA, UNSUPPORTED }
 
     fun kindOf(name: String, mime: String): Kind {
         val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
@@ -40,6 +40,7 @@ object MetadataEngine {
             mime in setOf("image/jpeg", "image/png", "image/webp") || ext in setOf("jpg", "jpeg", "png", "webp") -> Kind.IMAGE
             mime == "audio/mpeg" || ext == "mp3" -> Kind.MP3
             ext in setOf("docx", "xlsx", "pptx") -> Kind.OFFICE
+            mime == "application/pdf" || ext == "pdf" -> Kind.PDF
             mime.startsWith("audio/") || mime.startsWith("video/") -> Kind.OTHER_MEDIA
             else -> Kind.UNSUPPORTED
         }
@@ -377,6 +378,56 @@ object MetadataEngine {
         )
     }
 
+
+    // PDF: clean the document information dictionary and catalog XMP stream locally.
+    private fun pdfFields(doc: com.tom_roush.pdfbox.pdmodel.PDDocument): List<MetaField> {
+        val info = doc.documentInformation
+        val standard = listOf(
+            "Title" to info.title, "Author" to info.author, "Subject" to info.subject,
+            "Keywords" to info.keywords, "Creator" to info.creator, "Producer" to info.producer,
+            "Created" to info.creationDate?.time?.toString(),
+            "Modified" to info.modificationDate?.time?.toString(), "Trapped" to info.trapped
+        )
+        return buildList {
+            standard.forEach { (key, value) ->
+                if (!value.isNullOrBlank()) add(MetaField(key, value))
+            }
+            val reserved = setOf("Title", "Author", "Subject", "Keywords", "Creator", "Producer", "CreationDate", "ModDate", "Trapped")
+            info.metadataKeys.filterNot { it in reserved }.forEach { key ->
+                info.getCustomMetadataValue(key)?.takeIf { it.isNotBlank() }?.let { add(MetaField(key, it)) }
+            }
+            if (doc.documentCatalog.metadata != null) add(MetaField("XMP metadata", "Embedded XML metadata stream present"))
+        }
+    }
+
+    private fun inspectPdf(context: Context, bytes: ByteArray): List<MetaField> {
+        com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(context.applicationContext)
+        com.tom_roush.pdfbox.pdmodel.PDDocument.load(bytes).use { doc ->
+            check(!doc.isEncrypted) { "Encrypted PDFs are not supported" }
+            return pdfFields(doc)
+        }
+    }
+
+    private fun cleanPdf(context: Context, bytes: ByteArray): CleanResult {
+        com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(context.applicationContext)
+        com.tom_roush.pdfbox.pdmodel.PDDocument.load(bytes).use { doc ->
+            check(!doc.isEncrypted) { "Encrypted PDFs are not supported" }
+            check(doc.signatureDictionaries.isEmpty()) { "Signed PDFs cannot be cleaned without invalidating signatures" }
+            val before = pdfFields(doc).size
+            doc.documentInformation = com.tom_roush.pdfbox.pdmodel.PDDocumentInformation()
+            doc.documentCatalog.metadata = null
+            val out = ByteArrayOutputStream()
+            doc.save(out)
+            val cleaned = out.toByteArray()
+            com.tom_roush.pdfbox.pdmodel.PDDocument.load(cleaned).use { verified ->
+                val remaining = pdfFields(verified).size
+                check(remaining == 0) { "Known PDF metadata remains; no clean copy was produced" }
+            }
+            return CleanResult(cleaned, before, 0,
+                "Removed document information and catalog XMP. Page contents, attachments, annotations and other embedded data are not sanitized. Original is untouched.")
+        }
+    }
+
     // ---------- Other audio/video (view only) ----------
     private fun inspectMedia(context: Context, uri: Uri): List<MetaField> {
         val r = MediaMetadataRetriever()
@@ -417,6 +468,7 @@ object MetadataEngine {
             when (kindOf(name, mime)) {
                 Kind.IMAGE -> inspectImage(load(context, uri))
                 Kind.OFFICE -> inspectOffice(load(context, uri))
+                Kind.PDF -> inspectPdf(context, load(context, uri))
                 Kind.MP3, Kind.OTHER_MEDIA -> inspectMedia(context, uri)
                 Kind.UNSUPPORTED -> emptyList()
             }
@@ -428,6 +480,7 @@ object MetadataEngine {
             Kind.IMAGE -> cleanImage(context, load(context, uri))
             Kind.MP3 -> cleanMp3(load(context, uri))
             Kind.OFFICE -> cleanOffice(load(context, uri))
+            Kind.PDF -> cleanPdf(context, load(context, uri))
             else -> null
         }
 }
