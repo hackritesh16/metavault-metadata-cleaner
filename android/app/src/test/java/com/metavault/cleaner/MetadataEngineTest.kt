@@ -24,7 +24,7 @@ class MetadataEngineTest {
 
     @Test
     fun editOffice_changesCorePropertiesWithoutTouchingContent() {
-        val core = "<cp:coreProperties xmlns:cp=\\"x\\" xmlns:dc=\\"y\\"><dc:title>Old</dc:title><dc:creator>Alice</dc:creator></cp:coreProperties>"
+        val core = """<cp:coreProperties xmlns:cp="x" xmlns:dc="y"><dc:title>Old</dc:title><dc:creator>Alice</dc:creator></cp:coreProperties>"""
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { z ->
             z.putNextEntry(ZipEntry("docProps/core.xml")); z.write(core.toByteArray()); z.closeEntry()
