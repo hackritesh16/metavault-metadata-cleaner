@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -105,6 +106,11 @@ internal fun FileToolsDialog(model: FileToolsSession) {
             dismissButton = { AuroraTextButton(onClick = { confirm = false }) { Text("Cancel") } },
         )
 
+    // Simple Mode is the default. Advanced keeps every existing control unchanged.
+    var simple by rememberSaveable { mutableStateOf(true) }
+    var simpleSettings by
+        rememberSaveable(stateSaver = SimpleSettingsSaver) { mutableStateOf(SimpleSettings()) }
+    var autoSave by rememberSaveable { mutableStateOf(false) }
     var resize by rememberSaveable { mutableStateOf(Resize.PERCENT) }
     var fitImages by rememberSaveable { mutableStateOf(false) }
     var percent by rememberSaveable { mutableStateOf("100") }
@@ -165,6 +171,18 @@ internal fun FileToolsDialog(model: FileToolsSession) {
         )
     val remaining = model.results.filter { it.source.uri !in model.saved }
     val eligible = model.sources.any { it.supportsOperation(metadata) }
+    // Simple Mode only handles photos; it builds the same TransformPlan that Advanced does.
+    val photosOnly = model.sources.isNotEmpty() && model.sources.all { it.family == FileFamily.IMAGE }
+    val simpleReady = photosOnly && simpleValid(simpleSettings)
+    val simplePlanValue =
+        if (photosOnly) simplePlan(simpleSettings, model.sources.map { it.ext }) else null
+    // "Save Photo" processes the photo, then opens the folder chooser once the copy is ready.
+    LaunchedEffect(autoSave, model.busy, model.reviewing) {
+        if (autoSave && !model.busy) {
+            autoSave = false
+            if (model.reviewing && remaining.isNotEmpty()) folder.launch(null)
+        }
+    }
     val listState = rememberLazyListState()
     var previewIndex by rememberSaveable(model.sources) { mutableIntStateOf(0) }
     val source = model.sources.getOrNull(previewIndex)
@@ -237,267 +255,292 @@ internal fun FileToolsDialog(model: FileToolsSession) {
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (!model.reviewing && !model.busy) {
-                        item {
-                            AuroraGlassCard {
-                                if (model.sources.isEmpty()) {
-                                    Text(
-                                        "Select a file",
-                                        style = MaterialTheme.typography.titleMedium,
-                                    )
-                                    Text(
-                                        "Choose images, videos or documents. You can select several at once.",
-                                        color = Muted,
-                                    )
-                                } else {
-                                    SelectedFilePreview(
-                                        model.sources,
-                                        previewIndex,
-                                        { previewIndex = it },
-                                        selectedPreview,
-                                        plan,
-                                        valid,
-                                        model.errors,
-                                    )
-                                }
-                                AuroraOutlinedButton(onClick = { files.launch(arrayOf("*/*")) }) {
-                                    Text(
-                                        if (model.sources.isEmpty()) "Choose file"
-                                        else "Change selection"
-                                    )
-                                }
-                            }
-                        }
-                        if (model.sources.isNotEmpty()) {
+                        item(key = "mode-toggle") { SimpleModeToggle(simple) { simple = it } }
+                        if (simple) {
+                            simpleModeItems(
+                                sources = model.sources,
+                                index = previewIndex,
+                                onIndex = { previewIndex = it },
+                                settings = simpleSettings,
+                                onSettings = { simpleSettings = it },
+                                optional = optional,
+                                errors = model.errors,
+                                onChoose = { files.launch(arrayOf("*/*")) },
+                                onAdvanced = { simple = false },
+                            )
+                        } else {
                             item {
-                                SettingsCard("Processing mode") {
-                                    ToolChoice(
-                                        "Operation",
-                                        listOf("Resize or convert", "Remove metadata"),
-                                        if (metadata) "Remove metadata" else "Resize or convert",
+                                AuroraGlassCard {
+                                    if (model.sources.isEmpty()) {
+                                        Text(
+                                            "Select a file",
+                                            style = MaterialTheme.typography.titleMedium,
+                                        )
+                                        Text(
+                                            "Choose images, videos or documents. You can select several at once.",
+                                            color = Muted,
+                                        )
+                                    } else {
+                                        SelectedFilePreview(
+                                            model.sources,
+                                            previewIndex,
+                                            { previewIndex = it },
+                                            selectedPreview,
+                                            plan,
+                                            valid,
+                                            model.errors,
+                                        )
+                                    }
+                                    AuroraOutlinedButton(
+                                        onClick = { files.launch(arrayOf("*/*")) }
                                     ) {
-                                        metadata = it == "Remove metadata"
+                                        Text(
+                                            if (model.sources.isEmpty()) "Choose file"
+                                            else "Change selection"
+                                        )
                                     }
                                 }
                             }
-                            if (visual)
+                            if (model.sources.isNotEmpty()) {
                                 item {
-                                    SettingsCard("Dimensions") {
+                                    SettingsCard("Processing mode") {
                                         ToolChoice(
-                                            "Resize",
-                                            Resize.entries.map { it.label },
-                                            resize.label,
-                                        ) { v ->
-                                            resize = Resize.entries.first { it.label == v }
+                                            "Operation",
+                                            listOf("Resize or convert", "Remove metadata"),
+                                            if (metadata) "Remove metadata" else "Resize or convert",
+                                        ) {
+                                            metadata = it == "Remove metadata"
                                         }
-                                        when (resize) {
-                                            Resize.PERCENT -> {
-                                                NumberField(
-                                                    "Scale (%) · 1–400",
-                                                    percent,
-                                                    { percent = it },
-                                                )
-                                                Slider(
-                                                    value =
-                                                        (percent.toFloatOrNull() ?: 100f).coerceIn(
-                                                            1f,
-                                                            400f,
-                                                        ),
-                                                    onValueChange = {
-                                                        percent = it.roundToInt().toString()
-                                                    },
-                                                    valueRange = 1f..400f,
-                                                )
+                                    }
+                                }
+                                if (visual)
+                                    item {
+                                        SettingsCard("Dimensions") {
+                                            ToolChoice(
+                                                "Resize",
+                                                Resize.entries.map { it.label },
+                                                resize.label,
+                                            ) { v ->
+                                                resize = Resize.entries.first { it.label == v }
                                             }
-                                            Resize.HEIGHT ->
-                                                NumberField("Height (px)", height, { height = it })
-                                            Resize.PIXELS -> {
-                                                NumberField("Width (px)", width, { width = it })
-                                                Row {
-                                                    Checkbox(lock, { lock = it })
-                                                    Text("Keep aspect ratio")
+                                            when (resize) {
+                                                Resize.PERCENT -> {
+                                                    NumberField(
+                                                        "Scale (%) · 1–400",
+                                                        percent,
+                                                        { percent = it },
+                                                    )
+                                                    Slider(
+                                                        value =
+                                                            (percent.toFloatOrNull() ?: 100f)
+                                                                .coerceIn(1f, 400f),
+                                                        onValueChange = {
+                                                            percent = it.roundToInt().toString()
+                                                        },
+                                                        valueRange = 1f..400f,
+                                                    )
                                                 }
-                                                if (!lock)
+                                                Resize.HEIGHT ->
                                                     NumberField(
                                                         "Height (px)",
                                                         height,
                                                         { height = it },
                                                     )
-                                            }
-                                            Resize.RESOLUTION ->
-                                                ToolChoice(
-                                                    "Short edge",
-                                                    listOf("480p", "720p", "1080p", "4K (2160p)"),
-                                                    if (resolution == 2160) "4K (2160p)"
-                                                    else "${resolution}p",
-                                                ) {
-                                                    resolution =
-                                                        it.removeSuffix("p").toIntOrNull() ?: 2160
+                                                Resize.PIXELS -> {
+                                                    NumberField("Width (px)", width, { width = it })
+                                                    Row {
+                                                        Checkbox(lock, { lock = it })
+                                                        Text("Keep aspect ratio")
+                                                    }
+                                                    if (!lock)
+                                                        NumberField(
+                                                            "Height (px)",
+                                                            height,
+                                                            { height = it },
+                                                        )
                                                 }
-                                        }
-                                    }
-                                }
-                            if (!metadata && groups.any { it != FileFamily.OTHER })
-                                item {
-                                    SettingsCard("Compression") {
-                                        if (
-                                            FileFamily.VIDEO in groups ||
-                                                (FileFamily.IMAGE in groups &&
-                                                    image !in listOf(Output.PNG, Output.PDF)) ||
-                                                (!metadata &&
-                                                    FileFamily.PDF in groups &&
-                                                    pdf == Output.PDF &&
-                                                    compressPhotos)
-                                        ) {
-                                            ToolChoice(
-                                                "Compression",
-                                                listOf("Low", "Medium", "High", "Custom"),
-                                                mode,
-                                            ) {
-                                                mode = it
-                                                quality =
-                                                    when (it) {
-                                                        "Low" -> 94
-                                                        "Medium" -> 82
-                                                        "High" -> 58
-                                                        else -> quality
+                                                Resize.RESOLUTION ->
+                                                    ToolChoice(
+                                                        "Short edge",
+                                                        listOf("480p", "720p", "1080p", "4K (2160p)"),
+                                                        if (resolution == 2160) "4K (2160p)"
+                                                        else "${resolution}p",
+                                                    ) {
+                                                        resolution =
+                                                            it.removeSuffix("p").toIntOrNull()
+                                                                ?: 2160
                                                     }
                                             }
-                                            Text("Quality · $quality")
-                                            Slider(
-                                                quality.toFloat(),
-                                                {
-                                                    mode = "Custom"
-                                                    quality = it.roundToInt()
-                                                },
-                                                valueRange = 35f..100f,
-                                            )
                                         }
-                                        NumberField(
-                                            "Target size per file (optional)",
-                                            target,
-                                            { target = it },
-                                            true,
-                                        )
-                                        ToolChoice(
-                                            "Target preset",
-                                            listOf(
-                                                "Custom",
-                                                "50 KB",
-                                                "100 KB",
-                                                "500 KB",
-                                                "1 MB",
-                                                "10 MB",
-                                            ),
+                                    }
+                                if (!metadata && groups.any { it != FileFamily.OTHER })
+                                    item {
+                                        SettingsCard("Compression") {
                                             if (
-                                                "$target $unit" in
-                                                    listOf(
-                                                        "50 KB",
-                                                        "100 KB",
-                                                        "500 KB",
-                                                        "1 MB",
-                                                        "10 MB",
-                                                    )
-                                            )
-                                                "$target $unit"
-                                            else "Custom",
-                                        ) { choice ->
-                                            if (choice == "Custom") target = ""
-                                            else {
-                                                target = choice.substringBefore(' ')
-                                                unit = choice.substringAfter(' ')
-                                            }
-                                        }
-                                        ToolChoice("Unit", listOf("KB", "MB"), unit) { unit = it }
-                                        if (FileFamily.IMAGE in groups && image == Output.PNG)
-                                            Text(
-                                                "PNG preserves pixel values at the chosen dimensions.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                            )
-                                        if (
-                                            targetValue != null &&
-                                                FileFamily.IMAGE in groups &&
-                                                image != Output.PDF
-                                        ) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Checkbox(fitImages, { fitImages = it })
-                                                Text(
-                                                    "Allow smaller image dimensions to meet target"
+                                                FileFamily.VIDEO in groups ||
+                                                    (FileFamily.IMAGE in groups &&
+                                                        image !in listOf(Output.PNG, Output.PDF)) ||
+                                                    (!metadata &&
+                                                        FileFamily.PDF in groups &&
+                                                        pdf == Output.PDF &&
+                                                        compressPhotos)
+                                            ) {
+                                                ToolChoice(
+                                                    "Compression",
+                                                    listOf("Low", "Medium", "High", "Custom"),
+                                                    mode,
+                                                ) {
+                                                    mode = it
+                                                    quality =
+                                                        when (it) {
+                                                            "Low" -> 94
+                                                            "Medium" -> 82
+                                                            "High" -> 58
+                                                            else -> quality
+                                                        }
+                                                }
+                                                Text("Quality · $quality")
+                                                Slider(
+                                                    quality.toFloat(),
+                                                    {
+                                                        mode = "Custom"
+                                                        quality = it.roundToInt()
+                                                    },
+                                                    valueRange = 35f..100f,
                                                 )
                                             }
-                                        }
-                                        if (target.isNotBlank() && targetValue == null)
-                                            Text(
-                                                "Enter a positive size up to 512 MB.",
-                                                color = Warn,
+                                            NumberField(
+                                                "Target size per file (optional)",
+                                                target,
+                                                { target = it },
+                                                true,
                                             )
-                                        if (model.sources.size == 1 && valid)
-                                            FileSizeEstimate(model.sources.first(), plan)
-                                    }
-                                }
-                            if (!metadata && groups.any { it != FileFamily.OTHER })
-                                item {
-                                    SettingsCard("Output settings") {
-                                        if (!metadata && FileFamily.IMAGE in groups) {
-                                            val formats =
+                                            ToolChoice(
+                                                "Target preset",
                                                 listOf(
-                                                    Output.JPG,
-                                                    Output.JPEG,
-                                                    Output.PNG,
-                                                    Output.WEBP,
-                                                ) + optional + Output.PDF
-                                            ToolChoice(
-                                                "Image output",
-                                                formats.map { it.name },
-                                                image.name,
-                                            ) {
-                                                image = Output.valueOf(it)
+                                                    "Custom",
+                                                    "50 KB",
+                                                    "100 KB",
+                                                    "500 KB",
+                                                    "1 MB",
+                                                    "10 MB",
+                                                ),
+                                                if (
+                                                    "$target $unit" in
+                                                        listOf(
+                                                            "50 KB",
+                                                            "100 KB",
+                                                            "500 KB",
+                                                            "1 MB",
+                                                            "10 MB",
+                                                        )
+                                                )
+                                                    "$target $unit"
+                                                else "Custom",
+                                            ) { choice ->
+                                                if (choice == "Custom") target = ""
+                                                else {
+                                                    target = choice.substringBefore(' ')
+                                                    unit = choice.substringAfter(' ')
+                                                }
                                             }
-                                            Text(
-                                                "Still images only. JPEG, HEIC, AVIF and PDF flatten transparency on white. HEIC and AVIF require a compatible device encoder.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                            )
+                                            ToolChoice("Unit", listOf("KB", "MB"), unit) {
+                                                unit = it
+                                            }
+                                            if (FileFamily.IMAGE in groups && image == Output.PNG)
+                                                Text(
+                                                    "PNG preserves pixel values at the chosen dimensions.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                )
+                                            if (
+                                                targetValue != null &&
+                                                    FileFamily.IMAGE in groups &&
+                                                    image != Output.PDF
+                                            ) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Checkbox(fitImages, { fitImages = it })
+                                                    Text(
+                                                        "Allow smaller image dimensions to meet target"
+                                                    )
+                                                }
+                                            }
+                                            if (target.isNotBlank() && targetValue == null)
+                                                Text(
+                                                    "Enter a positive size up to 512 MB.",
+                                                    color = Warn,
+                                                )
+                                            if (model.sources.size == 1 && valid)
+                                                FileSizeEstimate(model.sources.first(), plan)
                                         }
-                                        if (!metadata && FileFamily.VIDEO in groups) {
-                                            ToolChoice(
-                                                "Video output",
-                                                listOf("MP4", "WEBM", "MKV"),
-                                                video.name,
-                                            ) {
-                                                video = Output.valueOf(it)
-                                            }
-                                            Text(
-                                                "Exports the first video and audio tracks in SDR. Subtitles and additional tracks are omitted.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                            )
-                                        }
-                                        if (!metadata && FileFamily.PDF in groups)
-                                            ToolChoice(
-                                                "PDF output",
-                                                listOf("PDF", "TXT"),
-                                                pdf.name,
-                                            ) {
-                                                pdf = Output.valueOf(it)
-                                            }
-                                        if (
-                                            !metadata &&
-                                                FileFamily.PDF in groups &&
-                                                pdf == Output.PDF
-                                        ) {
-                                            Row(
-                                                verticalAlignment =
-                                                    androidx.compose.ui.Alignment.CenterVertically
-                                            ) {
-                                                Checkbox(compressPhotos, { compressPhotos = it })
-                                                Text("Allow recompressing embedded JPEG photos")
-                                            }
-                                        }
-                                        if (!metadata && FileFamily.OFFICE in groups)
-                                            Text(
-                                                "Office documents use lossless package compression and keep their format.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                            )
                                     }
-                                }
+                                if (!metadata && groups.any { it != FileFamily.OTHER })
+                                    item {
+                                        SettingsCard("Output settings") {
+                                            if (!metadata && FileFamily.IMAGE in groups) {
+                                                val formats =
+                                                    listOf(
+                                                        Output.JPG,
+                                                        Output.JPEG,
+                                                        Output.PNG,
+                                                        Output.WEBP,
+                                                    ) + optional + Output.PDF
+                                                ToolChoice(
+                                                    "Image output",
+                                                    formats.map { it.name },
+                                                    image.name,
+                                                ) {
+                                                    image = Output.valueOf(it)
+                                                }
+                                                Text(
+                                                    "Still images only. JPEG, HEIC, AVIF and PDF flatten transparency on white. HEIC and AVIF require a compatible device encoder.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                )
+                                            }
+                                            if (!metadata && FileFamily.VIDEO in groups) {
+                                                ToolChoice(
+                                                    "Video output",
+                                                    listOf("MP4", "WEBM", "MKV"),
+                                                    video.name,
+                                                ) {
+                                                    video = Output.valueOf(it)
+                                                }
+                                                Text(
+                                                    "Exports the first video and audio tracks in SDR. Subtitles and additional tracks are omitted.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                )
+                                            }
+                                            if (!metadata && FileFamily.PDF in groups)
+                                                ToolChoice(
+                                                    "PDF output",
+                                                    listOf("PDF", "TXT"),
+                                                    pdf.name,
+                                                ) {
+                                                    pdf = Output.valueOf(it)
+                                                }
+                                            if (
+                                                !metadata &&
+                                                    FileFamily.PDF in groups &&
+                                                    pdf == Output.PDF
+                                            ) {
+                                                Row(
+                                                    verticalAlignment =
+                                                        androidx.compose.ui.Alignment.CenterVertically
+                                                ) {
+                                                    Checkbox(
+                                                        compressPhotos,
+                                                        { compressPhotos = it },
+                                                    )
+                                                    Text("Allow recompressing embedded JPEG photos")
+                                                }
+                                            }
+                                            if (!metadata && FileFamily.OFFICE in groups)
+                                                Text(
+                                                    "Office documents use lossless package compression and keep their format.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                )
+                                        }
+                                    }
+                            }
                         }
                     }
                     if (model.reviewing) {
@@ -546,33 +589,51 @@ internal fun FileToolsDialog(model: FileToolsSession) {
                             item {
                                 AuroraGlassCard {
                                     if (remaining.isNotEmpty()) {
-                                        AuroraOutlinedButton(
-                                            onClick = { folder.launch(null) },
-                                            enabled =
-                                                remaining.all {
-                                                    validStem(model.names[it.source.uri].orEmpty())
-                                                },
-                                        ) {
-                                            Text("Save as new in folder (${remaining.size})")
-                                        }
+                                        val namesValid =
+                                            remaining.all {
+                                                validStem(model.names[it.source.uri].orEmpty())
+                                            }
+                                        if (simple)
+                                            AuroraGlassButton(
+                                                if (remaining.size > 1) "Save ${remaining.size} Photos"
+                                                else "Save Photo",
+                                                Icons.Default.Save,
+                                                { folder.launch(null) },
+                                                enabled = namesValid,
+                                            )
+                                        else
+                                            AuroraOutlinedButton(
+                                                onClick = { folder.launch(null) },
+                                                enabled = namesValid,
+                                            ) {
+                                                Text("Save as new in folder (${remaining.size})")
+                                            }
                                         Text(
-                                            "Original files are preserved. The folder provider assigns available names.",
+                                            if (simple)
+                                                "Your original photo is not changed. MetaVault saves a new copy in the folder you choose."
+                                            else
+                                                "Original files are preserved. The folder provider assigns available names.",
                                             style = MaterialTheme.typography.bodySmall,
                                         )
-                                        AuroraTextButton(
-                                            onClick = { confirm = true },
-                                            enabled = remaining.all { it.overwriteAllowed },
-                                        ) {
-                                            Text("Overwrite originals…", color = Warn)
+                                        if (!simple) {
+                                            AuroraTextButton(
+                                                onClick = { confirm = true },
+                                                enabled = remaining.all { it.overwriteAllowed },
+                                            ) {
+                                                Text("Overwrite originals…", color = Warn)
+                                            }
+                                            if (remaining.any { !it.overwriteAllowed })
+                                                Text(
+                                                    "Replacement requires the same format and files within the backup limit.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                )
                                         }
-                                        if (remaining.any { !it.overwriteAllowed })
-                                            Text(
-                                                "Replacement requires the same format and files within the backup limit.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                            )
                                     }
                                     AuroraTextButton(onClick = model::configure) {
-                                        Text("Change output format or settings")
+                                        Text(
+                                            if (simple) "Change settings"
+                                            else "Change output format or settings"
+                                        )
                                     }
                                 }
                             }
@@ -580,12 +641,26 @@ internal fun FileToolsDialog(model: FileToolsSession) {
                 }
                 if (!model.reviewing && !model.busy) {
                     HorizontalDivider()
-                    AuroraGlassButton(
-                        if (metadata) "Remove metadata" else "Resize / Compress",
-                        Icons.Default.AspectRatio,
-                        { model.prepare(plan) },
-                        enabled = valid && eligible,
-                    )
+                    if (simple)
+                        AuroraGlassButton(
+                            if (model.sources.size > 1) "Save ${model.sources.size} Photos"
+                            else "Save Photo",
+                            Icons.Default.Save,
+                            {
+                                simplePlanValue?.let {
+                                    autoSave = true
+                                    model.prepare(it)
+                                }
+                            },
+                            enabled = simpleReady,
+                        )
+                    else
+                        AuroraGlassButton(
+                            if (metadata) "Remove metadata" else "Resize / Compress",
+                            Icons.Default.AspectRatio,
+                            { model.prepare(plan) },
+                            enabled = valid && eligible,
+                        )
                 }
             }
         }
