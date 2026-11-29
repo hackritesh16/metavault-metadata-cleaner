@@ -274,32 +274,7 @@ object MetadataEngine {
         }
 
     // ---------- MP3 ----------
-    internal fun cleanMp3(bytes: ByteArray): CleanResult {
-        var start = 0
-        var end = bytes.size
-        var removed = 0
-        if (end >= 3 && bytes[0] == 'I'.code.toByte() && bytes[1] == 'D'.code.toByte() && bytes[2] == '3'.code.toByte()) {
-            require(end >= 10) { "Truncated ID3 header; file was not changed" }
-            val version = bytes[3].toInt() and 0xFF
-            require(version in 2..4 && (6..9).all { bytes[it].toInt() and 0x80 == 0 }) {
-                "Invalid ID3 header; file was not changed"
-            }
-            val size = ((bytes[6].toInt() and 0x7F) shl 21) or ((bytes[7].toInt() and 0x7F) shl 14) or
-                ((bytes[8].toInt() and 0x7F) shl 7) or (bytes[9].toInt() and 0x7F)
-            val footer = if (version == 4 && (bytes[5].toInt() and 0x10) != 0) 10 else 0
-            val total = 10 + size + footer
-            require(total in 10..end) { "Truncated ID3 tag; file was not changed" }
-            start = total; removed++
-        }
-        if (end - start >= 128 && bytes[end - 128] == 'T'.code.toByte() &&
-            bytes[end - 127] == 'A'.code.toByte() && bytes[end - 126] == 'G'.code.toByte()) {
-            end -= 128; removed++
-        }
-        return CleanResult(
-            bytes.copyOfRange(start, end), removed, 0,
-            "Removed ID3 tags (title, artist, album, cover art). Audio frames are untouched. APE tags are not covered yet."
-        )
-    }
+    internal fun cleanMp3(bytes: ByteArray): CleanResult = Mp3Metadata.clean(bytes)
 
     // ---------- Office (docx/xlsx/pptx) ----------
     private val CORE_TAGS = listOf("dc:creator", "cp:lastModifiedBy", "dc:title", "dc:subject", "cp:keywords", "dc:description", "cp:category")
@@ -436,6 +411,24 @@ object MetadataEngine {
         }
     }
 
+    /** Supported editable fields only; all other media formats stay view-only. */
+    fun editableFields(kind: Kind): List<String> = when (kind) {
+        Kind.MP3 -> Mp3Metadata.editable.keys.toList()
+        else -> emptyList()
+    }
+
+    fun canEdit(context: Context, uri: Uri, name: String, mime: String): Boolean = when (kindOf(name, mime)) {
+        Kind.IMAGE -> true
+        Kind.MP3 -> Mp3Metadata.canEdit(load(context, uri))
+        else -> false
+    }
+
+    fun edit(context: Context, uri: Uri, name: String, mime: String, edits: Map<String, String>): CleanResult =
+        when (kindOf(name, mime)) {
+            Kind.MP3 -> Mp3Metadata.edit(load(context, uri), edits)
+            else -> error("Metadata editing is not supported for this format")
+        }
+
     // ---------- Public API ----------
     fun load(context: Context, uri: Uri): ByteArray {
         val size = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
@@ -474,7 +467,12 @@ object MetadataEngine {
             Kind.IMAGE -> inspectImage(load(context, uri))
             Kind.OFFICE -> inspectOffice(load(context, uri))
             Kind.PDF -> PdfMetadata.inspect(context, load(context, uri))
-            Kind.MP3, Kind.OTHER_MEDIA -> inspectMedia(context, uri)
+            Kind.MP3 -> {
+                val tags = Mp3Metadata.inspect(load(context, uri))
+                val platform = runCatching { inspectMedia(context, uri) }.getOrDefault(emptyList())
+                tags + platform.filterNot { p -> tags.any { it.key == p.key } }
+            }
+            Kind.OTHER_MEDIA -> inspectMedia(context, uri)
             Kind.UNSUPPORTED -> emptyList()
         }
 
