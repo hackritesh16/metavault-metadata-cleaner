@@ -1,19 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Simplified one-colour MetaVault vault / document / shield for themed icons. -->
+<!-- Bold one-colour shield + metadata document for Android themed icons.
+     Drawn large in the adaptive icon safe zone so launcher themes do not reduce it to a dot. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp"
-    android:viewportWidth="108" android:viewportHeight="108">
-    <path android:pathData="M54,26 A28,28 0,1 1,54 82 A28,28 0,1 1,54 26 Z"
-        android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="2.5"/>
-    <path android:pathData="M43,38 L60,38 L67,45 L67,72 L43,72 Z"
-        android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="2.8"
-        android:strokeLineJoin="round"/>
-    <path android:pathData="M59,38 L59,46 L67,46 M48,50 L59,50 M48,56 L59,56 M48,62 L56,62"
-        android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="2.3"
-        android:strokeLineCap="round" android:strokeLineJoin="round"/>
-    <path android:pathData="M64,58 L79,63 L78,74 Q73,83 65,86 Q56,82 54,74 L54,63 Z"
-        android:fillColor="#FFFFFFFF"/>
-    <path android:pathData="M60,72 L64,76 L73,67"
-        android:fillColor="#00000000" android:strokeColor="#FF000000" android:strokeWidth="3.2"
-        android:strokeLineCap="round" android:strokeLineJoin="round"/>
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Vault/shield silhouette -->
+    <path android:pathData="M54,22 L81,34 L81,53 C81,72 69,84 54,91 C39,84 27,72 27,53 L27,34 Z"
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="5"
+        android:strokeLineJoin="round" />
+    <!-- Small document page in the vault -->
+    <path android:pathData="M42,39 L60,39 L67,46 L67,56 M42,39 L42,61 M60,39 L60,46 L67,46"
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Cleaned / protected checkmark -->
+    <path android:pathData="M41,65 L51,75 L71,54"
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
 </vector>
