@@ -378,7 +378,7 @@ private fun MetaVaultApp() {
             runCatching { withContext(Dispatchers.IO) { MetadataEngine.inspect(context, originalUri(context, uri), fileName, mime) } }
                 .onSuccess { list ->
                     fields = list
-                    list.forEach { f -> if (f.key in MetadataEngine.EDITABLE_IMAGE_TAGS) editValues[f.key] = f.value }
+                    list.forEach { f -> if (f.key in MetadataEngine.EDITABLE_IMAGE_TAGS || f.key in MetadataEngine.editableFields(MetadataEngine.kindOf(fileName, mime))) editValues[f.key] = f.value }
                 }
                 .onFailure { inspectError = "Could not read metadata: ${it.message}" }
             inspecting = false
@@ -681,8 +681,13 @@ private fun MetaVaultApp() {
                                                         scope.launch {
                                                             runCatching {
                                                                 withContext(Dispatchers.IO) {
-                                                                    val edits = MetadataEngine.EDITABLE_IMAGE_TAGS.map { (label, tag) -> tag to editValues[label] }.toMap()
-                                                                    MetadataEngine.editImage(context, originalUri(context, uri), edits)
+                                                                    if (kind == MetadataEngine.Kind.IMAGE) {
+                                                                        val edits = MetadataEngine.EDITABLE_IMAGE_TAGS.map { (label, tag) -> tag to editValues[label] }.toMap()
+                                                                        MetadataEngine.editImage(context, originalUri(context, uri), edits)
+                                                                    } else {
+                                                                        val edits = MetadataEngine.editableFields(kind).associateWith { editValues[it] ?: "" }
+                                                                        MetadataEngine.edit(context, originalUri(context, uri), fileName, mime, edits)
+                                                                    }
                                                                 }
                                                             }.onSuccess { r ->
                                                                 readyBytes = r.bytes
@@ -1056,16 +1061,17 @@ private fun MetadataSection(
             Text("Android may hide GPS location here until media-location access is allowed for MetaVault.", color = Warn, style = MaterialTheme.typography.bodySmall)
         }
     }
-    if (kind == MetadataEngine.Kind.IMAGE && fields != null && inspectError == null) {
+    if ((kind == MetadataEngine.Kind.IMAGE || MetadataEngine.editableFields(kind).isNotEmpty()) && fields != null && inspectError == null) {
         VaultCard {
-            Text("Edit image metadata", color = TextMain, style = MaterialTheme.typography.titleMedium)
-            MetadataEngine.EDITABLE_IMAGE_TAGS.keys.forEach { label ->
+            Text(if (kind == MetadataEngine.Kind.IMAGE) "Edit image metadata" else "Edit metadata", color = TextMain, style = MaterialTheme.typography.titleMedium)
+            val labels = if (kind == MetadataEngine.Kind.IMAGE) MetadataEngine.EDITABLE_IMAGE_TAGS.keys.toList() else MetadataEngine.editableFields(kind)
+            labels.forEach { label ->
                 OutlinedTextField(
                     value = edits[label] ?: "", onValueChange = { edits[label] = it },
                     label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth()
                 )
             }
-            Text("Date format: 2026:11:11 14:30:00. An empty field removes that tag.", color = Muted, style = MaterialTheme.typography.bodySmall)
+            Text(if (kind == MetadataEngine.Kind.IMAGE) "Date format: 2026:11:11 14:30:00. An empty field removes that tag." else "Edit supported fields and save a separate copy. Video editing is not supported.", color = Muted, style = MaterialTheme.typography.bodySmall)
             SecondaryButton(if (busy) "Working…" else "Apply edits to a copy", Icons.Default.Edit) { if (!busy) onSaveEdits() }
         }
     }
@@ -1086,7 +1092,7 @@ private fun CleanerPage(
             VaultCard {
                 Icon(Icons.Default.AutoAwesome, null, tint = AccentSoft, modifier = Modifier.size(30.dp))
                 Text("No file selected", color = TextMain, style = MaterialTheme.typography.titleMedium)
-                Text("Pick a photo, MP3 or Office file from Browse to get started.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                Text("Pick a photo, MP3, PDF or Office file from Browse to get started.", color = Muted, style = MaterialTheme.typography.bodySmall)
                 PrimaryButton("Choose a file", Icons.Default.FolderOpen, onChangeFile)
             }
             return@Column
