@@ -1,46 +1,213 @@
-# MetaVault — Metadata Cleaner
+<div align="center">
 
-## For AI coding agents
+<img src="android/app/src/main/res/drawable-nodpi/metavault_icon.png" alt="MetaVault app icon" width="96" />
 
-Start with [AGENTS.md](AGENTS.md), then read the full [MetaVault master product and engineering brief](docs/METAVAULT_MASTER_PROMPT.md). These files explain the product goal, privacy constraints, implementation priorities, current limitations, and how to build and verify changes.
+<img src=".github/assets/metavault-banner.svg" alt="MetaVault — Clean, Protect, Stay Private" width="100%" />
 
-A privacy-first, responsive glassmorphism workspace for cleaning file metadata.
+### Take control of the data hidden inside your files.
 
-## Current release
+**An on-device metadata inspector and cleaner for Android, with an experimental browser prototype.**
 
-**Image-cleaning MVP (JPG, PNG and WEBP).** The app runs entirely in the browser for the supported image workflow. Files are never sent to a server.
+[![Android CI](https://img.shields.io/github/actions/workflow/status/hackritesh16/metavault-metadata-cleaner/android.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=Android%20Build&labelColor=10212A&color=25C7A3)](https://github.com/hackritesh16/metavault-metadata-cleaner/actions/workflows/android.yml)
+[![Stars](https://img.shields.io/github/stars/hackritesh16/metavault-metadata-cleaner?style=for-the-badge&logo=github&labelColor=10212A&color=66BDF5)](https://github.com/hackritesh16/metavault-metadata-cleaner/stargazers)
+![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-27BDA0?style=for-the-badge&logo=android&logoColor=white&labelColor=10212A)
 
-## Features
-- Follows the system light or dark appearance, built to Apple’s Human Interface Guidelines (44 px targets, semantic colors, system body font, Bricolage Grotesque headings self-hosted, no third-party requests) with a responsive mobile layout
-- File-type selector for images, video, audio, PDF and other documents
-- Drag-and-drop and local file picker
-- Image preview, file details and processing progress
-- "Found in this file" panel lists GPS location, camera, date taken, software, author and IP-like text before you clean. It is read on the device (web uses the bundled [exifr](https://github.com/MikeKovarik/exifr) library, MIT). Photos do not normally store an IP address, so only text that looks like one is flagged
-- Preserve-format / best-effort quality preference
-- Optional PNG, JPG or WEBP output conversion
-- Downloadable clean image copy and processing report
-- Original file is never modified
+![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
+![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)
+![Material 3](https://img.shields.io/badge/Material%203-0F9D8A?style=flat-square&logo=materialdesign&logoColor=white)
+![Local processing](https://img.shields.io/badge/Processing-On--device-18B99D?style=flat-square&logo=shield&logoColor=white)
 
-## Native Android app\n\nA Kotlin + Jetpack Compose Android starter is available in the [`android/`](android/) folder. Open that folder in Android Studio; see [`android/README.md`](android/README.md) for setup. The first Android MVP cleans JPG, PNG and WEBP images locally. Video, audio, PDF and Office processing are not implemented yet.\n\n## Run locally
+**[⬇️ Get an Android APK](#-download--install)** &nbsp;·&nbsp; **[✨ Explore features](#-why-metavault)** &nbsp;·&nbsp; **[🛠️ Build from source](#-build-it-yourself)**
 
-Open `index.html` in a modern browser, or serve the folder with any static web server.
+</div>
 
-## Important quality and privacy notes
+---
 
-The current image path decodes and re-encodes the image using the browser canvas. It preserves pixel dimensions and removes embedded image metadata, but it is **not byte-for-byte lossless**. JPEG/WebP pixels may change slightly and file size may increase or decrease. When converting transparent PNG/WebP to JPG, transparent areas are composited onto white.
+## ✦ Why MetaVault?
 
-The UI includes video, audio, PDF and other-document selectors as roadmap placeholders. Those formats are **not yet processed**. The app clearly tells users this instead of pretending to clean files.
+Every photo, song, or document can contain details you didn't intend to share. MetaVault helps you **inspect what's there, remove supported metadata, and keep control of the resulting file**.
 
-## Roadmap
-- [ ] Lossless JPEG metadata removal
-- [ ] Video metadata removal via safe remuxing (FFmpeg/WebCodecs evaluation)
-- [ ] Audio tag/chunk removal with format-aware validation
-- [ ] PDF metadata sanitization and verification
-- [ ] Office document metadata cleaning
-- [ ] Automated tests, large-file safeguards and security review
+| 🔎 **Inspect first** | 🛡️ **Clean locally** | 🎨 **Designed for clarity** |
+|:---|:---|:---|
+| Explore known metadata fields, including potentially sensitive information. | Process supported formats on your device—no upload service is required. | Browse, inspect, edit and clean with a native Compose interface. |
 
-## Security principles
-- No upload endpoint or third-party file transfer
-- Never overwrite the user's source file
-- Report only operations actually performed
-- Validate file type and output format before processing
+> [!IMPORTANT]
+> **Format support is specific.** MetaVault removes *supported metadata*, not every possible trace of information. Some embedded properties, history, or invisible watermarks may remain. Review the [support matrix](#-format-support) before sharing a cleaned file.
+
+## ⚡ What it can do
+
+### 📷 Images — look deeper, share smarter
+
+- **JPG / JPEG:** inspect and strip supported EXIF (including GPS), XMP, IPTC, comments, C2PA and other recognized metadata segments.
+- **PNG:** inspect and remove recognized text chunks, EXIF, XMP, C2PA and selected timestamps.
+- **WebP:** inspect and strip recognized EXIF, XMP and C2PA chunks.
+- **Edit selected image tags:** adjust supported fields on a copy.
+- **Choose another image format:** convert between JPG, PNG and WebP when requested.
+
+The native Android image stripping path normally operates on metadata segments **without re-encoding image pixels**. A fallback path or an explicit format conversion may behave differently.
+
+### 🎵 Audio & 📄 documents
+
+- **MP3:** remove supported ID3v1 and ID3v2 tags without modifying the audio frames. APE tags are not covered.
+- **DOCX / XLSX / PPTX:** remove supported core and application properties, such as author, title, keywords, company and manager.
+- **Other audio and video:** inspect metadata where the platform exposes it; cleaning is not yet supported.
+
+### 🧩 Android experience
+
+- Glass-inspired dark UI with a native **Kotlin + Jetpack Compose** interface.
+- Browse categories for Photos, Videos, Audio, PDF and Documents.
+- Inspect metadata and sensitive-field indicators before cleaning.
+- Select files with Android's **Storage Access Framework**.
+- Save a cleaned file as a new copy; optional original-file replacement requires an explicit action and backup handling.
+
+## 📋 Format support
+
+| File type | Inspect | Clean | Notes |
+|:---|:---:|:---:|:---|
+| JPG / JPEG | ✅ | ✅ | Supported embedded metadata blocks |
+| PNG | ✅ | ✅ | Recognized ancillary metadata chunks |
+| WebP | ✅ | ✅ | EXIF / XMP / C2PA chunks |
+| MP3 | ✅ | ✅ | ID3v1 / ID3v2; not APE |
+| DOCX / XLSX / PPTX | ✅ | ✅ | **Partial** document-property cleaning |
+| Other audio / video | ◐ | ❌ | Platform-exposed fields only |
+| PDF | ❌ | ❌ | Planned |
+
+**Legend:** ✅ Implemented in the Android source · ◐ Limited inspection · ❌ Not implemented.
+
+<details>
+<summary><b>Important accuracy & privacy notes</b></summary>
+
+- Office documents may retain creation/modification dates, revision history, and other information outside the properties MetaVault clears.
+- Image metadata removal does not remove an invisible pixel watermark.
+- Conversion or fallback processing can alter image bytes, visual quality, transparency or output size.
+- Results depend on the file's actual structure; always verify important outputs before sharing.
+- The Android engine applies a **64 MB input-file limit**.
+- MetaVault's browser prototype is **not identical** to the Android cleaner. Its image workflow uses canvas decoding/re-encoding, which can change pixels or file size.
+
+</details>
+
+---
+
+## 📥 Download & install
+
+<div align="center">
+
+**Current distribution: GitHub Actions debug APK**
+
+[![Open Android builds](https://img.shields.io/badge/GET%20DEBUG%20APK-GitHub%20Actions-30D5AC?style=for-the-badge&logo=githubactions&logoColor=white&labelColor=10212A)](https://github.com/hackritesh16/metavault-metadata-cleaner/actions/workflows/android.yml)
+
+</div>
+
+This repository currently has **no published GitHub Release**. The Android workflow builds a debug APK, uploads it as an Actions artifact, and then runs unit tests. Artifacts are configured to expire after **14 days**.
+
+1. Open **[Android APK Build](https://github.com/hackritesh16/metavault-metadata-cleaner/actions/workflows/android.yml)**.
+2. Open a workflow run with a completed APK upload (sign in to GitHub if necessary).
+3. In **Artifacts**, download `MetaVault-debug-apk` if it is available.
+4. Extract the ZIP and install `app-debug.apk` on your Android device.
+
+> [!NOTE]
+> This workflow currently produces **one debug APK**, not four ABI-specific packages. Debug builds are for testing, not a signed production release. Only install APKs from a source you trust.
+
+---
+
+## 🛠️ Build it yourself
+
+| Requirement | Version / notes |
+|---|---|
+| Android Studio | Recent version with Kotlin/Compose support |
+| Java | **JDK 17** |
+| Android SDK | **Compile SDK 35** |
+| Android device | **Android 8.0 (API 26)** or newer |
+| Gradle | CI uses **Gradle 8.9** |
+
+```bash
+git clone https://github.com/hackritesh16/metavault-metadata-cleaner.git
+cd metavault-metadata-cleaner
+```
+
+Open the **`android/`** folder in Android Studio, sync Gradle, then run the **`app`** configuration on a device or emulator.
+
+Alternatively, with Gradle 8.9 installed:
+
+```bash
+gradle -p android assembleDebug
+gradle -p android testDebugUnitTest
+```
+
+The APK is generated in `android/app/build/outputs/apk/debug/` after a successful build.
+
+**Browser prototype:** source files such as `app.js`, `vendor/exifr.full.umd.js`, and `fonts/` remain in the repository. The root currently does **not** include the `index.html` entry point described by the older README, so it is not packaged here as a ready-to-run standalone web app.
+
+## 🧱 Tech stack
+
+| Area | Technology |
+|---|---|
+| Android language | Kotlin |
+| Android UI | Jetpack Compose, Material 3 |
+| Image metadata | AndroidX ExifInterface + native metadata-segment utilities |
+| Device files | Storage Access Framework, Android media APIs |
+| Build | Gradle Kotlin DSL, Java 17 |
+| Automated checks | GitHub Actions, JUnit |
+| Browser prototype | JavaScript, bundled `exifr` |
+
+<details>
+<summary><b>📂 View project structure</b></summary>
+
+```text
+metavault-metadata-cleaner/
+├── .github/
+│   ├── assets/                  # Repository branding
+│   └── workflows/android.yml    # Debug APK + unit tests
+├── android/
+│   ├── app/src/main/
+│   │   ├── java/com/metavault/cleaner/
+│   │   │   ├── MainActivity.kt
+│   │   │   ├── MetadataEngine.kt
+│   │   │   └── *Stripper.kt
+│   │   └── res/
+│   └── README.md
+├── app.js                       # Browser prototype source
+├── docs/METAVAULT_MASTER_PROMPT.md
+├── AGENTS.md
+├── fonts/
+└── vendor/
+```
+
+</details>
+
+---
+
+## 🗺️ Roadmap
+
+- [ ] PDF metadata cleaning with robust verification
+- [ ] More video and audio cleaning formats
+- [ ] Broader Office-document metadata coverage
+- [ ] Automated before/after metadata verification and safety tests
+- [ ] Public, versioned release APKs and verified screenshot gallery
+- [ ] Complete and package the browser prototype
+
+*The roadmap is aspirational; unchecked items are not shipping features.*
+
+## 🤝 Contributing & feedback
+
+Found a bug or want to request a feature? **[Open a GitHub issue](https://github.com/hackritesh16/metavault-metadata-cleaner/issues)**.
+
+For code changes, start with [`AGENTS.md`](AGENTS.md), use the relevant [engineering brief](docs/METAVAULT_MASTER_PROMPT.md), and keep processing local and privacy-first. Please include reproduction steps or tests where appropriate.
+
+## 💚 Credits & notices
+
+MetaVault uses AndroidX libraries and includes the browser-side [`exifr`](https://github.com/MikeKovarik/exifr) dependency. See [vendor notices](vendor/exifr.LICENSE.txt) and [font notices](fonts/LICENSES.txt) for included third-party materials.
+
+**Repository note:** No top-level `LICENSE` file is currently present. Do not assume a project-wide open-source license without one being published.
+
+<div align="center">
+
+---
+
+**Your files. Your choice. Your privacy.**
+
+Made for people who want to know what they're sharing.
+
+[⭐ Star MetaVault](https://github.com/hackritesh16/metavault-metadata-cleaner) · [🐛 Report a bug](https://github.com/hackritesh16/metavault-metadata-cleaner/issues) · [⬆ Back to top](#)
+
+</div>
