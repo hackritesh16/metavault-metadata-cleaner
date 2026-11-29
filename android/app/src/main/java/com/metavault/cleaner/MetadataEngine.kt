@@ -431,14 +431,16 @@ object MetadataEngine {
         else -> emptyList()
     }
 
-    fun canEdit(context: Context, uri: Uri, name: String, mime: String): Boolean = when (kindOf(name, mime)) {
-        Kind.IMAGE -> true
-        Kind.MP3 -> Mp3Metadata.canEdit(load(context, uri))
-        Kind.PDF -> PdfMetadata.canEdit(context, load(context, uri))
-        Kind.OFFICE -> OfficeMetadataEditor.canEdit(load(context, uri), name.substringAfterLast('.', ""))
-        Kind.MP4 -> Mp4Metadata.canEdit(context, load(context, uri))
-        else -> false
-    }
+    fun canEdit(context: Context, uri: Uri, name: String, mime: String): Boolean = runCatching {
+        when (kindOf(name, mime)) {
+            Kind.IMAGE -> true
+            Kind.MP3 -> Mp3Metadata.canEdit(load(context, uri))
+            Kind.PDF -> PdfMetadata.canEdit(context, load(context, uri))
+            Kind.OFFICE -> OfficeMetadataEditor.canEdit(load(context, uri), name.substringAfterLast('.', ""))
+            Kind.MP4 -> Mp4Metadata.canEdit(context, load(context, uri))
+            else -> false
+        }
+    }.getOrDefault(false)
 
     fun edit(context: Context, uri: Uri, name: String, mime: String, edits: Map<String, String>): CleanResult =
         when (kindOf(name, mime)) {
@@ -493,9 +495,13 @@ object MetadataEngine {
                 tags + platform.filterNot { p -> tags.any { it.key == p.key } }
             }
             Kind.MP4 -> {
-                val embedded = Mp4Metadata.inspect(context, load(context, uri))
+                // Large or unusual MP4s remain viewable via Android even if our safe
+                // metadata writer cannot read/remux them within its strict limits.
+                val container = runCatching {
+                    Mp4Metadata.inspect(context, load(context, uri))
+                }.getOrDefault(emptyList())
                 val platform = runCatching { inspectMedia(context, uri) }.getOrDefault(emptyList())
-                embedded + platform.filterNot { p -> embedded.any { it.key == p.key } }
+                container + platform.filterNot { p -> container.any { it.key == p.key } }
             }
             Kind.OTHER_MEDIA -> inspectMedia(context, uri)
             Kind.UNSUPPORTED -> emptyList()
