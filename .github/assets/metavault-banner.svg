@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 318" role="img" aria-labelledby="title desc">
+<title id="title">MetaVault — Clean. Protect. Stay Private.</title>
+<desc id="desc">Aurora-themed MetaVault repository banner with an abstract privacy shield and file tiles.</desc>
+<defs>
+  <linearGradient id="bg" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#080F1B"/><stop offset=".57" stop-color="#101827"/><stop offset="1" stop-color="#071A20"/></linearGradient>
+  <linearGradient id="aurora" x1="0" x2="1"><stop stop-color="#20E6B1"/><stop offset="1" stop-color="#54B8FF"/></linearGradient>
+  <radialGradient id="glow"><stop stop-color="#14CBA6" stop-opacity=".24"/><stop offset="1" stop-color="#14CBA6" stop-opacity="0"/></radialGradient>
+  <radialGradient id="glow2"><stop stop-color="#369CF9" stop-opacity=".18"/><stop offset="1" stop-color="#369CF9" stop-opacity="0"/></radialGradient>
+  <filter id="soft"><feGaussianBlur stdDeviation="24"/></filter>
+  <pattern id="dots" width="28" height="28" patternUnits="userSpaceOnUse"><circle cx="1.5" cy="1.5" r="1" fill="#A1D8D1" opacity=".13"/></pattern>
+</defs>
+<rect x="1" y="1" width="1098" height="316" rx="26" fill="url(#bg)" stroke="#2C4B55" stroke-width="2"/>
+<rect x="1" y="1" width="1098" height="316" rx="26" fill="url(#dots)"/>
+<ellipse cx="855" cy="72" rx="340" ry="180" fill="url(#glow)" filter="url(#soft)"/>
+<ellipse cx="310" cy="240" rx="340" ry="190" fill="url(#glow2)" filter="url(#soft)"/>
+<g opacity=".16" fill="none" stroke="#42DFC7"><path d="M-30 249C196 163 286 345 533 198S884 111 1129 168"/><path d="M-30 277C196 191 286 373 533 226S884 139 1129 196"/></g>
+<g transform="translate(62 59)">
+  <rect width="196" height="196" rx="45" fill="#101D2A" stroke="#36CBB9" stroke-opacity=".55" stroke-width="2"/>
+  <rect x="20" y="20" width="156" height="156" rx="33" fill="#0D2E36" stroke="#4EECC9" stroke-opacity=".2"/>
+  <path d="M98 40 149 63v39c0 39-19 64-51 82-32-18-51-43-51-82V63z" fill="none" stroke="url(#aurora)" stroke-width="9" stroke-linejoin="round"/>
+  <path d="m76 107 17 17 30-34" fill="none" stroke="#D8FFF3" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g font-family="Inter, Segoe UI, Arial, sans-serif">
+  <text x="293" y="124" font-size="70" font-weight="780" letter-spacing="-2.7" fill="#F4FFF9">Meta<tspan fill="#44E3C1">Vault</tspan></text>
+  <rect x="295" y="146" width="332" height="4" rx="2" fill="url(#aurora)"/>
+  <text x="295" y="192" font-size="24" font-weight="600" letter-spacing="1.6" fill="#C3E9E2">CLEAN  ·  PROTECT  ·  STAY PRIVATE</text>
+  <text x="295" y="229" font-size="19" fill="#91AAB5">Your files. Your metadata. Your control.</text>
+</g>
+<g transform="translate(839 58)">
+  <rect x="0" y="0" width="193" height="53" rx="17" fill="#0C2D30" stroke="#2D8B78"/>
+  <circle cx="28" cy="26" r="7" fill="#48E5B8"/>
+  <text x="45" y="33" font-family="Arial,sans-serif" font-size="17" font-weight="700" fill="#CAFFF0">ON-DEVICE</text>
+  <g opacity=".72" stroke="#74B5BF" stroke-width="2" fill="#0A2332">
+    <rect x="42" y="95" width="64" height="81" rx="10"/>
+    <path d="M61 114h25M61 125h18M61 138h25" stroke-linecap="round"/>
+    <rect x="123" y="112" width="60" height="68" rx="10"/>
+    <path d="M137 131h30M137 143h19" stroke-linecap="round"/>
+  </g>
+</g>
+</svg>
