@@ -145,7 +145,7 @@ private fun supportShort(page: Page): Pair<String, Boolean> = when (page) {
     Page.PHOTOS -> "View · edit · clean" to true
     Page.VIDEOS -> "View only" to false
     Page.AUDIO -> "MP3 clean · others view only" to true
-    Page.PDFS -> "Not supported yet" to false
+    Page.PDFS -> "View · clean metadata" to true
     else -> "DOCX · XLSX · PPTX clean" to true
 }
 
