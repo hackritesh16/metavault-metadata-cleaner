@@ -60,8 +60,9 @@ internal object Mp4Metadata {
         fmt.optJSONObject("tags")?.let { tags ->
             val names = tags.keys()
             while (names.hasNext()) {
-                val key = names.next().lowercase(Locale.ROOT)
-                val value = tags.optString(key).trim()
+                val originalKey = names.next()
+                val key = originalKey.lowercase(Locale.ROOT)
+                val value = tags.optString(originalKey).trim()
                 if (value.isNotBlank()) metadata[key] = value
             }
         }
@@ -143,8 +144,8 @@ internal object Mp4Metadata {
                 }
                 CleanResult(out.readBytes(),
                     if (edits == null) before.tags.count { it.key !in structural } else edits.size,
-                    0,
-                    "Verified MP4 container metadata " + if (edits == null) "removal" else "edits" +
+                    after.tags.count { it.key !in structural },
+                    "Verified MP4 container metadata " + (if (edits == null) "removal" else "edits") +
                         ". Video/audio streams were copied without re-encoding. Stream-level, " +
                         "embedded and timed metadata may remain.")
             } finally {
