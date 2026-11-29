@@ -78,6 +78,20 @@ class OfficeMetadataEditorTest {
         assertFalse(OfficeMetadataEditor.canEdit(archive(), "xlsx"))
     }
 
+    @Test(expected = IllegalArgumentException::class)
+    fun cleaningSignedDocumentIsRejected() {
+        MetadataEngine.cleanOffice(archive(signed = true))
+    }
+
+    @Test fun cleaningUnsignedDocumentPreservesNonPropertyParts() {
+        val source = archive()
+        val cleaned = MetadataEngine.cleanOffice(source)
+        OfficeMetadataEditor.verifyClean(source, cleaned.bytes, "docx")
+        val content = parts(cleaned.bytes)
+        assertEquals("<w:document>Important body</w:document>",
+            String(content.getValue("word/document.xml").second))
+    }
+
     @Test fun disallowsDtdInCoreProperties() {
         val malicious = """<!DOCTYPE x [<!ENTITY xx SYSTEM "file:///secret">]><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties"/>"""
         assertFalse(OfficeMetadataEditor.canEdit(archive(malicious.toByteArray()), "docx"))
