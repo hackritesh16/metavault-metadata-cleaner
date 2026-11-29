@@ -455,6 +455,150 @@ object MetadataEngine {
         }
     }
 
+
+    val EDITABLE_DOCUMENT_FIELDS = listOf("Title", "Author", "Subject", "Keywords", "Description")
+    val EDITABLE_PDF_FIELDS = listOf("Title", "Author", "Subject", "Keywords", "Creator", "Producer")
+    val EDITABLE_MP3_FIELDS = listOf("Title", "Artist", "Album", "Year", "Genre", "Comment")
+
+    private fun xmlEscape(s: String) = s.replace("&", "&amp;").replace("<", "&lt;")
+        .replace(">", "&gt;").replace("\\"", "&quot;").replace("'", "&apos;")
+
+    /** Only the requested Office core properties are modified; document contents are unchanged. */
+    internal fun editOffice(bytes: ByteArray, edits: Map<String, String>): CleanResult {
+        val tags = mapOf("Title" to "dc:title", "Author" to "dc:creator",
+            "Subject" to "dc:subject", "Keywords" to "cp:keywords",
+            "Description" to "dc:description")
+        val out = ByteArrayOutputStream()
+        var changed = 0
+        ZipOutputStream(out).use { zout ->
+            forEachZipEntry(bytes) { src, data ->
+                var payload = data
+                if (src.name == CORE) {
+                    var xml = String(data, Charsets.UTF_8)
+                    tags.forEach { (label, tag) ->
+                        val value = edits[label] ?: return@forEach
+                        val re = tagRegex(tag)
+                        if (re.containsMatchIn(xml)) {
+                            xml = re.replace(xml) { m ->
+                                changed++
+                                "<$tag${m.groupValues[1]}>${xmlEscape(value)}</$tag>"
+                            }
+                        } else if (value.isNotEmpty()) {
+                            val close = "</cp:coreProperties>"
+                            check(xml.contains(close)) { "Invalid Office core properties" }
+                            xml = xml.replace(close, "<$tag>${xmlEscape(value)}</$tag>$close")
+                            changed++
+                        }
+                    }
+                    payload = xml.toByteArray(Charsets.UTF_8)
+                }
+                val entry = ZipEntry(src.name).apply {
+                    method = src.method
+                    if (method == ZipEntry.STORED) {
+                        size = payload.size.toLong()
+                        compressedSize = size
+                        crc = java.util.zip.CRC32().also { it.update(payload) }.value
+                    }
+                }
+                zout.putNextEntry(entry)
+                zout.write(payload)
+                zout.closeEntry()
+            }
+        }
+        check(changed > 0 || edits.values.all { it.isEmpty() }) { "No editable core properties found" }
+        return CleanResult(out.toByteArray(), changed, 0, "Updated supported Office core properties in a copy.")
+    }
+
+    private fun editPdf(context: Context, bytes: ByteArray, edits: Map<String, String>): CleanResult {
+        com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(context.applicationContext)
+        com.tom_roush.pdfbox.pdmodel.PDDocument.load(bytes).use { doc ->
+            check(!doc.isEncrypted) { "Encrypted PDFs are not supported" }
+            check(doc.signatureDictionaries.isEmpty()) { "Editing would invalidate PDF signatures" }
+            val info = doc.documentInformation
+            edits.forEach { (key, value) ->
+                when (key) {
+                    "Title" -> info.title = value
+                    "Author" -> info.author = value
+                    "Subject" -> info.subject = value
+                    "Keywords" -> info.keywords = value
+                    "Creator" -> info.creator = value
+                    "Producer" -> info.producer = value
+                }
+            }
+            val out = ByteArrayOutputStream()
+            doc.save(out)
+            return CleanResult(out.toByteArray(), edits.size, 0,
+                "Updated PDF document information. Existing XMP may contain older values; it is not modified.")
+        }
+    }
+
+    /** Write ID3v2.3 text frames while retaining audio bytes and unrelated existing frames. */
+    internal fun editMp3(bytes: ByteArray, edits: Map<String, String>): CleanResult {
+        val ids = mapOf("Title" to "TIT2", "Artist" to "TPE1", "Album" to "TALB",
+            "Year" to "TYER", "Genre" to "TCON", "Comment" to "COMM")
+        val oldTag = bytes.size >= 10 && String(bytes, 0, 3, Charsets.ISO_8859_1) == "ID3"
+        val oldSize = if (oldTag) ((bytes[6].toInt() and 127) shl 21) or
+            ((bytes[7].toInt() and 127) shl 14) or ((bytes[8].toInt() and 127) shl 7) or
+            (bytes[9].toInt() and 127) else 0
+        val version = if (oldTag) bytes[3].toInt() and 255 else 3
+        check(!oldTag || version == 3) { "Only ID3v2.3 editing is supported safely" }
+        val oldEnd = if (oldTag) 10 + oldSize + (if ((bytes[5].toInt() and 16) != 0) 10 else 0) else 0
+        check(oldEnd <= bytes.size) { "Invalid ID3 tag size" }
+        check(!oldTag || (bytes[5].toInt() and 0xC0) == 0) { "Compressed or unsynchronized ID3 tags are not supported" }
+        val frames = ByteArrayOutputStream()
+        var pos = 10
+        if (oldTag) {
+            if ((bytes[5].toInt() and 0x40) != 0) {
+                val extended = java.nio.ByteBuffer.wrap(bytes, pos, 4).int
+                check(extended >= 6 && pos + 4 + extended <= oldEnd) { "Invalid ID3 extended header" }
+                pos += 4 + extended
+            }
+            while (pos + 10 <= oldEnd && bytes[pos] != 0.toByte()) {
+                val id = String(bytes, pos, 4, Charsets.ISO_8859_1)
+                val length = java.nio.ByteBuffer.wrap(bytes, pos + 4, 4).int
+                check(length >= 0 && pos + 10L + length <= oldEnd) { "Invalid ID3 frame" }
+                check(bytes[pos + 8] == 0.toByte() && bytes[pos + 9] == 0.toByte()) { "Protected ID3 frames cannot be edited safely" }
+                if (id !in ids.filter { it.key in edits }.values) frames.write(bytes, pos, length + 10)
+                pos += length + 10
+            }
+        }
+        edits.forEach { (label, value) ->
+            val id = ids[label] ?: return@forEach
+            if (value.isEmpty()) return@forEach
+            val payload = ByteArrayOutputStream()
+            payload.write(1) // UTF-16 with BOM, ID3v2.3 compatible
+            if (id == "COMM") payload.write("eng".toByteArray(Charsets.US_ASCII))
+            payload.write(value.toByteArray(Charsets.UTF_16))
+            val body = payload.toByteArray()
+            frames.write(id.toByteArray(Charsets.US_ASCII))
+            frames.write(java.nio.ByteBuffer.allocate(4).putInt(body.size).array())
+            frames.write(byteArrayOf(0, 0))
+            frames.write(body)
+        }
+        val data = frames.toByteArray()
+        check(data.size < (1 shl 28)) { "ID3 tag too large" }
+        val header = byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 3, 0, 0,
+            ((data.size shr 21) and 127).toByte(), ((data.size shr 14) and 127).toByte(),
+            ((data.size shr 7) and 127).toByte(), (data.size and 127).toByte())
+        return CleanResult(header + data + bytes.copyOfRange(oldEnd, bytes.size), edits.size, 0,
+            "Updated ID3v2.3 tags; audio frames preserved. Other ID3 versions are not edited.")
+    }
+
+    fun editableFields(kind: Kind): List<String> = when (kind) {
+        Kind.PDF -> EDITABLE_PDF_FIELDS
+        Kind.OFFICE -> EDITABLE_DOCUMENT_FIELDS
+        Kind.MP3 -> EDITABLE_MP3_FIELDS
+        else -> emptyList()
+    }
+
+    fun edit(context: Context, uri: Uri, name: String, mime: String, edits: Map<String, String>): CleanResult =
+        when (kindOf(name, mime)) {
+            Kind.PDF -> editPdf(context, load(context, uri), edits)
+            Kind.OFFICE -> editOffice(load(context, uri), edits)
+            Kind.MP3 -> editMp3(load(context, uri), edits)
+            else -> error("Metadata editing is not supported for this format")
+        }
+
     // ---------- Public API ----------
     fun load(context: Context, uri: Uri): ByteArray {
         val size = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
