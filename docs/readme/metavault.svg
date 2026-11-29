@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="230" viewBox="0 0 1080 230" role="img" aria-labelledby="title desc">
+  <title id="title">MetaVault</title>
+  <desc id="desc">An emerald and cyan aurora curves around a vault dial on a midnight background.</desc>
+  <defs>
+    <linearGradient id="night" x2="1" y2=".3" gradientUnits="objectBoundingBox">
+      <stop stop-color="#081319"/><stop offset=".52" stop-color="#0c2127"/><stop offset="1" stop-color="#08212a"/>
+    </linearGradient>
+    <linearGradient id="ribbon" x1="0" y1="1" x2=".95" y2="0">
+      <stop stop-color="#072a32"/><stop offset=".4" stop-color="#16a486"/><stop offset=".72" stop-color="#76ebc4"/><stop offset="1" stop-color="#52cae2"/>
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop stop-color="#56ecd1" stop-opacity=".24"/><stop offset="1" stop-color="#41e9c5" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="frame"><rect x="1" y="1" width="1078" height="228" rx="26"/></clipPath>
+    <path id="wave" d="M320 240C515 250 594 203 714 122S920 -12 1120 68" fill="none"/>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1080" height="230" fill="url(#night)"/>
+    <ellipse cx="838" cy="125" rx="267" ry="175" fill="url(#halo)"/>
+    <g stroke="url(#ribbon)" fill="none">
+      <path d="M342 238C576 253 643 177 755 102S941 6 1100 45" stroke-width="22" opacity=".10"/>
+      <use href="#wave" stroke-width="2" opacity=".85"/>
+      <use href="#wave" transform="translate(0 7)" opacity=".42"/>
+      <use href="#wave" transform="translate(0 18)" opacity=".32"/>
+      <use href="#wave" transform="translate(0 32)" opacity=".24"/>
+      <use href="#wave" transform="translate(0 -13)" opacity=".4"/>
+      <use href="#wave" transform="translate(0 -30)" opacity=".26"/>
+      <use href="#wave" transform="translate(0 -52)" opacity=".16"/>
+    </g>
+    <g fill="none" transform="translate(848 115)">
+      <circle r="84" stroke="#7eddd6" opacity=".32"/>
+      <circle r="71" stroke="#a6f3dd" stroke-width="3" stroke-dasharray="1 8.29" opacity=".72"/>
+      <circle r="56" fill="#0c292d" stroke="url(#ribbon)" stroke-width="2"/>
+      <rect x="-31" y="-28" width="62" height="56" rx="14" stroke="#8df5d5" stroke-width="2"/>
+      <circle r="13" stroke="#bcffea" stroke-width="3"/>
+      <path d="M0 -13v-8 M11 7l7 4 M-11 7l-7 4" stroke="#bcffea" stroke-width="3" stroke-linecap="round"/>
+    </g>
+    <path d="M59 64h35" stroke="#71e6ce" stroke-width="3"/>
+    <text x="58" y="141" font-family="Verdana,DejaVu Sans,sans-serif" font-size="78" font-weight="700" letter-spacing="-5" fill="#effff9">MetaVault</text>
+    <text x="62" y="177" font-family="Verdana,DejaVu Sans,sans-serif" font-size="17" letter-spacing="1" fill="#a7ded9">On-device metadata cleaner</text>
+  </g>
+  <rect x="1" y="1" width="1078" height="228" rx="26" fill="none" stroke="#285056"/>
+</svg>
