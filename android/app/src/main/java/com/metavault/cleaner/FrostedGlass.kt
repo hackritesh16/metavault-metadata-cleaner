@@ -43,6 +43,7 @@ internal fun Modifier.frostedGlassSurface(shape: Shape): Modifier {
         state = state,
         style = HazeStyle(
             backgroundColor = Color(0xFF101B2D),
+            tints = emptyList(),
             blurRadius = 20.dp,
             noiseFactor = 0.06f
         )
