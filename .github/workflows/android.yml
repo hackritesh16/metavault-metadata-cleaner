@@ -90,6 +90,12 @@ jobs:
       - name: Run unit tests
         run: gradle -p android testDebugUnitTest
 
+      # Compile the new PDF round-trip Android test on its feature branch. This catches
+      # Android-specific API errors even before a manual emulator test is run.
+      - name: Compile PDF metadata device tests
+        if: github.ref == 'refs/heads/feature/pdf-metadata-view-clean'
+        run: gradle -p android assembleDebugAndroidTest
+
       - name: Build file conversion instrumentation tests
         if: inputs.transform_tests
         run: gradle -p android assembleDebugAndroidTest
