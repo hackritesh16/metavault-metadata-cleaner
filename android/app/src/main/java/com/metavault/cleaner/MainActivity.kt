@@ -1054,7 +1054,14 @@ private fun MetadataSection(
                     label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth()
                 )
             }
-            Text(if (kind == MetadataEngine.Kind.IMAGE) "Date format: 2026:11:11 14:30:00. An empty field removes that tag." else "Only supported ID3 text fields can be changed. Empty fields remove those tags. Original audio is preserved.", color = Muted, style = MaterialTheme.typography.bodySmall)
+            val editHint = when (kind) {
+                MetadataEngine.Kind.IMAGE -> "Date format: 2026:11:11 14:30:00. Empty values remove those image tags."
+                MetadataEngine.Kind.MP3 -> "Only standard ID3 text fields are edited. Other audio frames and tags are preserved."
+                MetadataEngine.Kind.PDF -> "Changes standard PDF document Info fields only. Existing XMP may still hold older values."
+                MetadataEngine.Kind.OFFICE -> "Changes Office core properties only. Document content and other properties are preserved."
+                else -> "Only supported metadata fields can be changed."
+            }
+            Text(editHint + " Output is saved as a separate copy.", color = Muted, style = MaterialTheme.typography.bodySmall)
             AuroraGlassButton(if (busy) "Working…" else "Apply edits to a copy", Icons.Default.Edit, onSaveEdits,
                 primary = false, enabled = !busy)
         }
