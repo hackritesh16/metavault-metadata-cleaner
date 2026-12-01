@@ -100,8 +100,8 @@ private enum class Page(val label: String) {
 
 private val LibraryPages = setOf(Page.PHOTOS, Page.VIDEOS, Page.AUDIO, Page.PDFS, Page.DOCS)
 
-internal data class HistoryEntry(val name: String, val detail: String)
-private data class DeviceMedia(val uri: Uri, val name: String, val mime: String, val category: String, val size: Long?, val modified: Long?)
+internal data class HistoryEntry(val name: String, val detail: String, val recordedAt: Long = android.os.SystemClock.elapsedRealtimeNanos())
+private data class DeviceMedia(val uri: Uri, val name: String, val mime: String, val category: String, val size: Long?, val modified: Long?, val folder: String? = null)
 private data class BackupEntry(val file: File, val name: String, val uriString: String, val time: Long)
 
 /** One place that says what each category supports; used by the Browse cards and the gallery header. */
@@ -142,7 +142,8 @@ private fun loadDeviceMedia(context: Context): List<DeviceMedia> {
     // Each category has its own limit, so a large category (photos) can never hide the others.
     fun read(collection: Uri, category: String, allowed: Boolean, selection: String? = null, args: Array<String>? = null, limit: Int = 5000) {
         if (!allowed) return
-        val projection = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.MIME_TYPE,
+        val folderColumn = if (Build.VERSION.SDK_INT >= 29) MediaStore.MediaColumns.RELATIVE_PATH else MediaStore.MediaColumns.DATA
+        val projection = arrayOf(folderColumn, MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.MIME_TYPE,
             MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_MODIFIED)
         runCatching {
             resolver.query(collection, projection, selection, args, MediaStore.MediaColumns.DATE_MODIFIED + " DESC")?.use { cursor ->
@@ -157,7 +158,9 @@ private fun loadDeviceMedia(context: Context): List<DeviceMedia> {
                     val id = cursor.getLong(idCol)
                     val name = cursor.getString(nameCol) ?: "Unnamed file"
                     val mime = if (mimeCol >= 0) cursor.getString(mimeCol) ?: "application/octet-stream" else "application/octet-stream"
-                    results.add(DeviceMedia(android.content.ContentUris.withAppendedId(collection, id), name, mime, category, number(sizeCol), number(dateCol)))
+                    val path = cursor.getString(cursor.getColumnIndexOrThrow(folderColumn))
+                    val folder = if (Build.VERSION.SDK_INT >= 29) path else path?.let { File(it).parent }
+                    results.add(DeviceMedia(android.content.ContentUris.withAppendedId(collection, id), name, mime, category, number(sizeCol), number(dateCol), folder))
                     count++
                 }
             }
@@ -273,7 +276,9 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     var page by remember { mutableStateOf(Page.HOME) }
     var customPhotoUri by remember { mutableStateOf(context.getSharedPreferences("metavault_ui", Context.MODE_PRIVATE).getString("background_photo", null)) }
     val previewThemes = AppearanceState.current.preview
-    val mainScrollState = rememberScrollState()
+    val homeScrollState = rememberScrollState()
+    val otherScrollState = rememberScrollState()
+    val mainScrollState = if (page == Page.HOME) homeScrollState else otherScrollState
     var status by remember { mutableStateOf("Your files stay on this device.") }
     var customPhotoBitmap by remember(customPhotoUri) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(customPhotoUri) {
@@ -375,220 +380,8 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                 .onSuccess { (list, canEdit) ->
                     fields = list
                     editAvailable = canEdit
-                    val supported = MetadataEngine.EDITABLE_IMAGE_TAGS.keys + MetadataEngine.editableFields(MetadataEngine.kindOf(fileName, mime))
-                    list.forEach { f -> if (f.key in supported) editValues[f.key] = f.value }
-                }
-                .onFailure { inspectError = "Could not read metadata: ${it.message}" }
-            inspecting = false
-        }
-    }
-
-    val mediaPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
-        reloadTick++
-        if (grants.values.none { it }) say("Access was not granted. You can still use the file picker, or change access in Android Settings.")
-    }
-    val locationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) metadataReloadTick++
-        else say("Location metadata access was not granted. Android may hide GPS fields.")
-    }
-    val openAppPermissions: () -> Unit = {
-        runCatching {
-            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                Uri.parse("package:${context.packageName}")))
-        }.onFailure { say("Could not open Android settings. Use the system file picker instead.") }
-    }
-
-    val openAllFilesAccess: () -> Unit = {
-        if (Build.VERSION.SDK_INT >= 30) {
-            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply { data = AndroidUri.parse("package:${context.packageName}") }
-            runCatching { context.startActivity(intent) }.onFailure { say("Could not open Android settings.") }
-        } else say("Use the file picker to choose files on this Android version.")
-    }
-
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            // Keep SAF access for later backup restore where the provider allows it.
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            }.onFailure {
-                runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            }
-            selectedUri = uri
-            fileName = "No file selected"
-            runCatching {
-                context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                    if (c.moveToFirst()) fileName = c.getString(0) ?: "Selected file"
-                }
-            }
-            mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
-            if (fileName == "No file selected") fileName = uri.lastPathSegment?.substringAfterLast('/') ?: "Selected file"
-            readyBytes = null
-            status = "File selected."
-            page = Page.CLEANER
-        }
-    }
-    val writeConsentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
-        if (result.resultCode == Activity.RESULT_OK) retryOverwrite.value?.invoke()
-        else { say("Permission to overwrite was not granted. Your original is unchanged."); busy = false }
-    }
-
-    fun openMedia(item: DeviceMedia) {
-        selectedUri = item.uri; fileName = item.name; mime = item.mime
-        readyBytes = null; status = "File selected."; page = Page.CLEANER
-    }
-
-    fun overwriteOriginal(uri: Uri, bytes: ByteArray, label: String, detail: String, backup: File, retried: Boolean = false) {
-        scope.launch {
-            busy = true
-            val outcome: Pair<String, IntentSender?> = withContext(Dispatchers.IO) {
-                try {
-                    writeWithRecovery(context, uri, bytes, backup)
-                    "ok" to null
-                } catch (e: SecurityException) {
-                    if (Build.VERSION.SDK_INT >= 29 && e is android.app.RecoverableSecurityException) "consent" to e.userAction.actionIntent.intentSender
-                    else "consent" to null
-                } catch (e: FileNotFoundException) {
-                    val m = e.message ?: ""
-                    if (m.contains("denied", true) || m.contains("EACCES")) "consent" to null else ("error:" + m) to null
-                } catch (e: Exception) {
-                    ("error:" + (e.message ?: "unknown")) to null
-                }
-            }
-            val (code, sender) = outcome
-            when {
-                code == "ok" -> {
-                    say("Done. The original was replaced. A backup is kept; restore it from History.", saved = true)
-                    history = listOf(HistoryEntry(label, detail)) + history
-                    readyBytes = null
-                    thumbCache.evictAll()
-                    metadataReloadTick++
-                    reloadTick++
-                    busy = false
-                }
-                code == "consent" && !retried -> {
-                    retryOverwrite.value = { overwriteOriginal(uri, bytes, label, detail, backup, true) }
-                    val request = sender ?: runCatching {
-                        if (Build.VERSION.SDK_INT >= 30) MediaStore.createWriteRequest(context.contentResolver, listOf(uri)).intentSender else null
-                    }.getOrNull()
-                    if (request != null) writeConsentLauncher.launch(IntentSenderRequest.Builder(request).build())
-                    else { say("Android does not allow overwriting this file. Use Save as new instead. Your original is unchanged."); busy = false }
-                }
-                code == "consent" -> { say("Permission to overwrite was not granted. Your original is unchanged."); busy = false }
-                else -> { say("Overwrite failed: " + code.removePrefix("error:") + ". A backup of the original is kept in History."); busy = false }
-            }
-        }
-    }
-
-    fun startOverwrite() {
-        val uri = selectedUri
-        val bytes = readyBytes
-        if (uri == null || bytes == null) return
-        scope.launch {
-            busy = true; status = "Backing up the original first…"
-            try {
-                val backup = withContext(Dispatchers.IO) { backupOriginal(context, uri, fileName) }
-                backups = withContext(Dispatchers.IO) { loadBackups(context) }
-                overwriteOriginal(uri, bytes, fileName, "$lastAction (original overwritten)", backup)
-            } catch (e: Exception) {
-                say("Could not back up the original: ${e.message}")
-                busy = false
-            }
-        }
-    }
-
-    fun saveSingleCopy(tree: Uri?) {
-        val bytes = readyBytes ?: return
-        val source = selectedUri ?: return
-        val stem = outBase
-        val ext = outExt
-        val outputMime = BatchFormat.resolve("file.$ext", null)?.mime ?: mimeForExt(ext)
-        if (busy || !validStem(stem)) return
-        busy = true
-        scope.launch {
-            try {
-                val name = withContext(Dispatchers.IO) {
-                    saveCopy(context, tree, bytes, stem, ext, outputMime, SelectedSources(context, listOf(source)), batch::decide)
-                }
-                if (name == null) say("Skipped. Your processed file is still ready.")
-                else {
-                    say("Saved and verified $name.", saved = true)
-                    history = listOf(HistoryEntry(name, lastAction)) + history
-                    readyBytes = null
-                }
-            } catch (e: Exception) {
-                say("Save failed: ${e.localizedMessage}. You can choose another folder or name.")
-            } finally {
-                busy = false
-                reloadTick++
-            }
-        }
-    }
-    val singleFolder = rememberLauncherForActivityResult(LocalFolder) { uri -> if (uri != null) saveSingleCopy(uri) }
-
-    fun restoreBackup(entry: BackupEntry) {
-        if (busy) return
-        busy = true
-        scope.launch {
-            val bytes = withContext(Dispatchers.IO) { runCatching { entry.file.readBytes() }.getOrNull() }
-            if (bytes == null) { busy = false; say("The backup file could not be read."); return@launch }
-            overwriteOriginal(Uri.parse(entry.uriString), bytes, entry.name, "Original restored from backup", entry.file)
-        }
-    }
-
-    fun deleteBackup(entry: BackupEntry) {
-        scope.launch {
-            withContext(Dispatchers.IO) {
-                entry.file.delete()
-                File(entry.file.parentFile, entry.file.name + ".uri").delete()
-            }
-            backups = backups.filter { it.file != entry.file }
-        }
-    }
-
-    AuroraTheme(photoBackground = customPhotoBitmap != null) {
-        CompositionLocalProvider(LocalFrostedGlass provides glassState) {
-        BatchCleanerDialog(batch)
-        requestedCategory?.let { requested ->
-            AlertDialog(
-                onDismissRequest = { requestedCategory = null },
-                title = { Text("Access to ${requested.label.lowercase(Locale.ROOT)}") },
-                text = { Text("MetaVault uses this access to list ${requested.label.lowercase(Locale.ROOT)} on your device. Files stay local. You can choose selected items where Android supports it, or use the file picker without library access.") },
-                confirmButton = {
-                    AuroraTextButton(onClick = {
-                        requestedCategory = null
-                        mediaPermissionLauncher.launch(MediaAccessPolicy.permissions(
-                            Build.VERSION.SDK_INT, permissionCategory(requested)).toTypedArray())
-                    }) { Text("Continue") }
-                },
-                dismissButton = {
-                    AuroraTextButton(onClick = { requestedCategory = null; picker.launch(arrayOf("*/*")) }) { Text("Use file picker") }
-                }
-            )
-        }
-        if (confirmOverwrite) {
-            AlertDialog(
-                onDismissRequest = { confirmOverwrite = false },
-                containerColor = Surface2,
-                title = { Text("Overwrite original?") },
-                text = { Text("$fileName will be replaced by the processed version. MetaVault first stores a backup inside the app, and you can restore it from History.") },
-                confirmButton = { AuroraTextButton(onClick = { confirmOverwrite = false; startOverwrite() }) { Text("Overwrite", color = Warn) } },
-                dismissButton = { AuroraTextButton(onClick = { confirmOverwrite = false }) { Text("Cancel") } }
-            )
-        }
-        Box(Modifier.fillMaxSize().background(Bg)) {
-            // Sample the background once; the interactive glass controls stay above it.
-            Box(Modifier.fillMaxSize().frostedGlassSource()) {
-                AuroraBackground(scrollOffset = { mainScrollState.value.toFloat() },
-                    photo = customPhotoBitmap, showTheme = previewThemes || customPhotoBitmap != null)
-            }
-            Scaffold(
-                containerColor = Color.Transparent,
-                contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
-                snackbarHost = {
-                    SnackbarHost(snackbar) { data ->
-                        if (data.visuals is SavedNotice) Snackbar(containerColor = Surface2, contentColor = TextMain) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AuroraLayout.compact)) {
+                    val supported = remember { (BatchFormat.entries.map { it.mime } + listOf("application/pdf", "video/mp4")).toTypedArray() }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AuroraLayout.compact)) {
                                 AuroraSuccessMark()
                                 Text(data.visuals.message)
                             }
@@ -600,7 +393,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                 }
             ) { padding ->
                 AuroraContentFrame(padding) {
-                    Header()
+                    Header(home = page == Page.HOME)
                     AuroraPageMotion(page, Modifier.weight(1f).fillMaxWidth()) {
                         if (page in LibraryPages) {
                             // Gallery pages use lazy lists, so they must not sit inside a scrolling column.
@@ -630,7 +423,11 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                         currentName = selectedUri?.let { fileName },
                                         onBatch = { if (!busy) batch.visible = true },
                                         onResize = { fileTools.open(null) },
-                                        onInspect = { picker.launch(arrayOf("*/*")) },
+                                        media = deviceMedia, loading = libraryLoading,
+                                        recent = (fileTools.history + history).sortedByDescending { it.recordedAt },
+                                        reloadTick = reloadTick, onCategory = { page = it }, onHistory = { page = Page.HISTORY },
+                                        onInspect = { types -> picker.launch(types) }, onScanned = ::inspectDocument,
+                                        onRemove = { removePicker.launch(it) },
                                         onBrowse = { page = Page.BROWSE },
                                         onResumeFile = { page = Page.CLEANER }
                                     )
@@ -644,51 +441,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                         onBatch = { batch.visible = true },
                                         onTools = { fileTools.open(selectedUri) },
                                         onChangeFile = { if (!busy) page = Page.BROWSE },
-                                        onClean = {
-                                            val uri = selectedUri
-                                            if (uri == null) { status = "Choose a file first." }
-                                            else if (kind == MetadataEngine.Kind.UNSUPPORTED || kind == MetadataEngine.Kind.OTHER_MEDIA) {
-                                                status = "Cleaning this format is not supported yet. Your file is unchanged."
-                                            } else {
-                                                busy = true; status = "Cleaning locally…"; readyBytes = null
-                                                scope.launch {
-                                                    runCatching {
-                                                        withContext(Dispatchers.IO) {
-                                                            val source = originalUri(context, uri)
-                                                            if (kind == MetadataEngine.Kind.IMAGE && convert) {
-                                                                val bitmap = context.contentResolver.openInputStream(source)?.use { BitmapFactory.decodeStream(it) } ?: error("Could not read this image")
-                                                                val format = when (output) {
-                                                                    "image/png" -> Bitmap.CompressFormat.PNG
-                                                                    "image/webp" -> if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
-                                                                    else -> Bitmap.CompressFormat.JPEG
-                                                                }
-                                                                val stream = ByteArrayOutputStream()
-                                                                val quality = if (format == Bitmap.CompressFormat.PNG) 100 else 96
-                                                                check(bitmap.compress(format, quality, stream)) { "Image export failed" }
-                                                                bitmap.recycle()
-                                                                val ext = when (output) { "image/png" -> "png"; "image/webp" -> "webp"; else -> "jpg" }
-                                                                Triple(stream.toByteArray(), ext, "The image was converted and re-encoded, so all embedded metadata was dropped. Pixels may change slightly.")
-                                                            } else {
-                                                                val r = MetadataEngine.clean(context, source, fileName, mime) ?: error("This format is not supported yet")
-                                                                val ext = fileName.substringAfterLast('.', BatchFormat.resolve(fileName, mime)?.extension ?: "bin")
-                                                                val summary = "Removed " + r.removed + " field(s); " + r.remaining + " known field(s) still present. " + r.note
-                                                                Triple(r.bytes, ext, summary)
-                                                            }
-                                                        }
-                                                    }.onSuccess { (bytes, ext, note) ->
-                                                        readyBytes = bytes
-                                                        outBase = fileName.substringBeforeLast('.', fileName) +
-                                                            if (kind == MetadataEngine.Kind.PDF) "-clean" else ""
-                                                        outExt = ext
-                                                        // Metadata removal shows its own "Copy ready" card below. The
-                                                        // compression "Save options" review is only for Resize & Compress.
-                                                        lastAction = "Clean copy saved"
-                                                        status = "Cleaned copy prepared. Original is untouched. " + note
-                                                    }.onFailure { status = "Could not clean file: ${it.message}" }
-                                                    busy = false
-                                                }
-                                            }
-                                        },
+                                        onClean = ::prepareSelectedCopy,
                                         extra = {
                                             MetadataSection(
                                                 uri = selectedUri, fields = fields, inspecting = inspecting, inspectError = inspectError,
@@ -770,12 +523,12 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
 }
 
 @Composable
-private fun BrandMark(markSize: Dp) {
+private fun BrandMark(markSize: Dp, backing: Color = Accent) {
     Canvas(Modifier.size(markSize)) {
         val s = size.minDimension
         val w = s * 0.07f
         val c = s / 2f
-        drawRoundRect(Accent, cornerRadius = CornerRadius(s * 0.29f, s * 0.29f))
+        drawRoundRect(backing, cornerRadius = CornerRadius(s * 0.29f, s * 0.29f))
         drawCircle(Color.White, radius = s * 0.25f, style = Stroke(width = w))
         drawCircle(Color.White, radius = s * 0.07f)
         drawLine(Color.White, Offset(c, s * 0.14f), Offset(c, s * 0.25f), strokeWidth = w, cap = StrokeCap.Round)
@@ -786,10 +539,10 @@ private fun BrandMark(markSize: Dp) {
 }
 
 @Composable
-private fun Header() {
+private fun Header(home: Boolean) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            BrandMark(32.dp)
+            BrandMark(32.dp, if (home) Clean else Accent)
             Spacer(Modifier.width(10.dp))
             Text("MetaVault", color = TextMain, fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 21.sp, letterSpacing = (-0.4).sp)
         }
@@ -799,38 +552,67 @@ private fun Header() {
 
 @Composable
 private fun HomePage(
-    currentName: String?, onBatch: () -> Unit, onResize: () -> Unit, onInspect: () -> Unit, onBrowse: () -> Unit, onResumeFile: () -> Unit
+    currentName: String?, media: List<DeviceMedia>, loading: Boolean, recent: List<HistoryEntry>,
+    reloadTick: Int, onCategory: (Page) -> Unit, onHistory: () -> Unit, onBatch: () -> Unit,
+    onResize: () -> Unit, onInspect: (Array<String>) -> Unit, onRemove: (Array<String>) -> Unit, onScanned: (Uri) -> Unit,
+    onBrowse: () -> Unit, onResumeFile: () -> Unit
 ) {
+    val folders = remember(media) { media.mapNotNull { it.folder }.distinct().size }
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         PageHeading("Inspect your files", "Choose a file to see its metadata and available cleaning options.")
-        AuroraGlassButton("Inspect a file", Icons.Default.Search, onInspect)
-        AuroraGlassCard(onClick = onBatch) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(Icons.Default.Collections, null, tint = AccentSoft)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Batch clean files", style = MaterialTheme.typography.titleMedium, color = TextMain)
-                    Text("Review names and save multiple files together.", style = MaterialTheme.typography.bodySmall, color = Muted)
-                }
-                Icon(Icons.Default.ChevronRight, null, tint = Muted)
+        AuroraGlassCard {
+            HomeHeading("Privacy Dashboard")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HomeMetric("Accessible", if (loading) "…" else media.size.toString())
+                HomeMetric("Processed", recent.size.toString())
+                HomeMetric("Folders", if (loading) "…" else folders.toString())
+            }
+            Text("Indexed files and folders · processing this session", style = MaterialTheme.typography.bodySmall, color = Muted)
+            AuroraGlassButton("Quick Clean", Icons.Default.Collections, onBatch)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HomeFolderScan(Modifier.weight(1f), onScanned)
+                AuroraOutlinedButton(onClick = onBrowse, modifier = Modifier.weight(1f)) { Text("Browse All Files") }
             }
         }
-        AuroraGlassCard(onClick = onResize) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                AuroraIconContainer(Icons.Default.AspectRatio)
-                Icon(Icons.Default.ArrowForward, null, tint = AccentSoft)
-            }
-            Text("Resize & Compress", style = MaterialTheme.typography.headlineSmall, color = TextMain)
-            Text("Adjust dimensions, reduce file size or convert a copy.", style = MaterialTheme.typography.bodyMedium, color = Muted)
+        HomeHeading("Metadata Tools")
+        val supported = arrayOf("image/jpeg", "image/png", "image/webp", "application/pdf", "audio/mpeg", "video/mp4",
+            *BatchFormat.entries.map { it.mime }.distinct().toTypedArray()).distinct().toTypedArray()
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HomeTile("View Metadata", Icons.Default.Search) { onInspect(arrayOf("*/*")) }
+            HomeTile("Remove Metadata", Icons.Default.CleaningServices) { onRemove(supported) }
         }
-        AuroraGlassButton("Browse by category", Icons.Default.FolderOpen, onBrowse, primary = false)
-        if (currentName != null) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HomeTile("Edit Metadata", Icons.Default.Edit) { onInspect(supported) }
+            HomeTile("Compress Files", Icons.Default.AspectRatio, onResize)
+        }
+        currentName?.let {
             AuroraGlassCard(onClick = onResumeFile) {
                 Text("Continue with current file", color = Muted, style = MaterialTheme.typography.labelLarge)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(currentName, modifier = Modifier.weight(1f), color = TextMain,
-                        style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(it, color = TextMain, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        AuroraGlassCard {
+            HomeHeading("File Categories")
+            val counts = remember(media) { media.groupingBy { it.category }.eachCount() }
+            listOf(Page.PHOTOS to "Images", Page.VIDEOS to "Videos", Page.AUDIO to "Audio", Page.PDFS to "PDF", Page.DOCS to "Documents").forEach { (page, label) ->
+                Row(Modifier.fillMaxWidth().clickable { onCategory(page) }.heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, Modifier.weight(1f), color = TextMain)
+                    Text(if (loading) "…" else (counts[categoryKey(page)] ?: 0).toString(), color = Muted)
                     Icon(Icons.Default.ChevronRight, null, tint = Muted)
                 }
+            }
+        }
+        HomeStorage(reloadTick, recent.size)
+        AuroraGlassCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Recent Processing", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = TextMain)
+                AuroraTextButton(onClick = onHistory) { Text("View All") }
+            }
+            if (recent.isEmpty()) Text("Files you process this session will appear here.", color = Muted)
+            recent.take(3).forEach {
+                Text(it.name, color = TextMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(it.detail, color = Muted, style = MaterialTheme.typography.bodySmall)
             }
         }
     }

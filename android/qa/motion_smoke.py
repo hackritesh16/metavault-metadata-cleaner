@@ -46,7 +46,8 @@ def exercise(scale, font):
     shell("am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
     locate("Inspect your files")
     shell("dumpsys", "gfxinfo", PACKAGE, "reset")
-    locate("Batch clean files", tap=True)
+    from block_viewer_smoke import select
+    select("Quick Clean", tap=True, scroll=True)
     locate("Batch cleaner")
     locate("Close", tap=True)
     locate("Browse", tap=True)
