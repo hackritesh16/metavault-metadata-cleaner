@@ -70,18 +70,11 @@ internal fun MetadataFileInfo(uri: Uri, name: String, mime: String) {
     }
 }
 
-private fun fieldGroup(key: String): String = when {
-    key.contains("GPS", true) -> "Location"
-    listOf("XMP", "IPTC", "ICC", "C2PA", "block", "chunk", "segment", "APP").any { key.contains(it, true) } -> "Embedded metadata"
-    key.contains("date", true) || key.contains("time", true) -> "Dates and times"
-    else -> "File metadata"
-}
-
 @Composable
 internal fun MetadataGroups(fields: List<MetaField>, kind: MetadataEngine.Kind) {
     if (fields.isEmpty()) Text(if (kind == MetadataEngine.Kind.UNSUPPORTED) "Unsupported file format" else "No fields to display", color = Muted)
-    remember(fields) { fields.groupBy { fieldGroup(it.key) } }.forEach { (title, group) ->
-        // The View screen should show all detected metadata immediately; users may collapse long groups.
+    remember(fields, kind) { groupMetadata(kind, fields) }.forEach { (title, group) ->
+        // The View screen shows every detected field immediately; users may collapse a block.
         var expanded by rememberSaveable(title) { mutableStateOf(true) }
         AuroraGlassCard {
             AuroraTextButton(onClick = { expanded = !expanded }) {
