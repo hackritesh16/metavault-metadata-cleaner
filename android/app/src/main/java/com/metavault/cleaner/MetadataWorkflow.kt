@@ -81,9 +81,8 @@ internal fun MetadataGroups(fields: List<MetaField>, kind: MetadataEngine.Kind) 
                 Text("$title (${group.size}) · " + if (expanded) "Show less" else "Show more")
             }
             if (expanded) group.forEachIndexed { index, field ->
-                // Compact two-column metadata table: keep complete values readable and selectable.
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth().wrapContentHeight().padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = androidx.compose.ui.Alignment.Top
                 ) {
@@ -94,16 +93,13 @@ internal fun MetadataGroups(fields: List<MetaField>, kind: MetadataEngine.Kind) 
                         color = Muted,
                         softWrap = true
                     )
-                    androidx.compose.foundation.text.selection.SelectionContainer(
-                        modifier = Modifier.weight(0.57f)
-                    ) {
-                        Text(
-                            text = field.value,
-                            modifier = Modifier.fillMaxWidth(),
-                            style = TechnicalLabel,
-                            softWrap = true
-                        )
-                    }
+                    Text(
+                        text = field.value,
+                        modifier = Modifier.weight(0.57f),
+                        style = TechnicalLabel,
+                        color = TextMain,
+                        softWrap = true
+                    )
                 }
                 if (index != group.lastIndex) {
                     HorizontalDivider(color = Muted.copy(alpha = 0.18f))
