@@ -80,9 +80,34 @@ internal fun MetadataGroups(fields: List<MetaField>, kind: MetadataEngine.Kind) 
             AuroraTextButton(onClick = { expanded = !expanded }) {
                 Text("$title (${group.size}) · " + if (expanded) "Show less" else "Show more")
             }
-            if (expanded) group.forEach {
-                Text(it.key, style = MaterialTheme.typography.labelMedium, color = Muted)
-                Text(it.value, style = TechnicalLabel)
+            if (expanded) group.forEachIndexed { index, field ->
+                // Compact two-column metadata table: keep complete values readable and selectable.
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.Top
+                ) {
+                    Text(
+                        text = field.key,
+                        modifier = Modifier.weight(0.43f),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Muted,
+                        softWrap = true
+                    )
+                    androidx.compose.foundation.text.selection.SelectionContainer(
+                        modifier = Modifier.weight(0.57f)
+                    ) {
+                        Text(
+                            text = field.value,
+                            modifier = Modifier.fillMaxWidth(),
+                            style = TechnicalLabel,
+                            softWrap = true
+                        )
+                    }
+                }
+                if (index != group.lastIndex) {
+                    HorizontalDivider(color = Muted.copy(alpha = 0.18f))
+                }
             }
         }
     }
