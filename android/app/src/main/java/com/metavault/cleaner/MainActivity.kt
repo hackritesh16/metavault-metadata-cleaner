@@ -300,11 +300,8 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     var mime by remember { mutableStateOf("image/jpeg") }
     var originPage by remember { mutableStateOf(Page.HOME) }
     var removeFrom by remember { mutableStateOf(Page.HOME) }
-    // Quick Clean: a full-screen metadata page over the selected file. quickFlow remembers that the Copy ready
-    // screen was reached from it, so Back returns there.
-    var quickOpen by remember { mutableStateOf(false) }
+    // Quick Clean: pick any file and go straight to the Copy ready screen. Back from it returns to Home.
     var quickFlow by remember { mutableStateOf(false) }
-    var quickError by remember { mutableStateOf<String?>(null) }
     var preparedFrom by remember { mutableStateOf(Page.REMOVE) }
     var pendingPage by rememberSaveable { mutableStateOf(Page.VIEW) }
     var expectedEdits by remember { mutableStateOf(emptyMap<String, String>()) }
@@ -346,15 +343,10 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         }
     }
 
-    fun leaveSave(): Page {
-        if (quickFlow) quickOpen = true
-        return preparedFrom
-    }
-
     BackHandler(enabled = page != Page.HOME || busy) {
         if (busy) say("Please wait for the current file operation to finish.")
         else page = when (page) {
-            Page.SAVE -> leaveSave()
+            Page.SAVE -> preparedFrom
             Page.REMOVE -> removeFrom
             Page.EDIT, Page.VIEW -> originPage
             in LibraryPages -> Page.BROWSE
@@ -402,7 +394,11 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                     val supported = MetadataEngine.EDITABLE_IMAGE_TAGS.keys + MetadataEngine.editableFields(MetadataEngine.kindOf(fileName, mime))
                     list.forEach { f -> if (f.key in supported) editValues[f.key] = f.value }
                 }
-                .onFailure { inspectError = "Could not read metadata: ${it.message}" }
+                .onFailure {
+                    // A cancelled read is replaced by a newer one; it is not an error to show.
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    inspectError = "Could not read metadata: ${it.message}"
+                }
             inspecting = false
         }
     }
@@ -504,7 +500,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                     history = listOf(HistoryEntry(label, detail)) + history
                     readyBytes = null
                     sourceFormatBytes = null
-                    if (page == Page.SAVE) page = leaveSave()
+                    if (page == Page.SAVE) page = preparedFrom
                     thumbCache.evictAll()
                     metadataReloadTick++
                     reloadTick++
@@ -564,7 +560,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                     history = listOf(HistoryEntry(name, lastAction)) + history
                     readyBytes = null
                     sourceFormatBytes = null
-                    page = leaveSave()
+                    page = preparedFrom
                 }
             } catch (e: Exception) {
                 say("Save failed: ${e.localizedMessage}. You can choose another folder or name.")
@@ -602,14 +598,13 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         val changes = if (edit) changedMetadata(fields.orEmpty(), editValues) else emptyMap()
         if (edit && (!editAvailable || changes.isEmpty())) return
         busy = true
-        quickError = null
         status = if (edit) "Applying changes…" else "Preparing cleaned copy…"
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
                     val input = originalUri(context, uri)
                     when {
-                        !edit -> MetadataEngine.clean(context, input, fileName, mime) ?: error("Unsupported format")
+                        !edit -> MetadataEngine.clean(context, input, fileName, mime) ?: error("MetaVault cannot clean this file type yet.")
                         kind == MetadataEngine.Kind.IMAGE -> MetadataEngine.editImage(context, input,
                             changes.mapKeys { MetadataEngine.EDITABLE_IMAGE_TAGS.getValue(it.key) })
                         else -> MetadataEngine.edit(context, input, fileName, mime, changes)
@@ -623,13 +618,20 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                 outExt = sourceFormat
                 lastAction = if (edit) "Edited copy saved" else "Clean copy saved"
                 status = result.note
-                preparedFrom = page
+                preparedFrom = if (quickFlow) Page.HOME else page
                 page = Page.SAVE
-                quickOpen = false
             } catch (e: Exception) {
                 status = e.localizedMessage ?: "Metadata processing failed."
-                quickError = status
+                if (quickFlow) { quickFlow = false; page = Page.HOME; say(status) }
             } finally { busy = false }
+        }
+    }
+    val quickPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && !busy) {
+            expectedEdits = emptyMap()
+            quickFlow = true
+            inspectDocument(uri)
+            prepareMetadata(false)
         }
     }
     fun selectSaveFormat(ext: String) {
@@ -734,7 +736,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                         media = deviceMedia, loading = libraryLoading,
                                         recent = (fileTools.history + history).sortedByDescending { it.recordedAt },
                                         reloadTick = reloadTick, onCategory = { page = it }, onHistory = { page = Page.HISTORY },
-                                        onInspect = { enter(Page.VIEW) }, onScanned = { inspectDocument(it); quickFlow = true; quickOpen = true },
+                                        onInspect = { enter(Page.VIEW) }, onQuickClean = { if (!busy) quickPicker.launch(arrayOf("*/*")) },
                                         onRemove = { enter(Page.REMOVE) }, onEdit = { enter(Page.EDIT) },
                                         onBrowse = { page = Page.BROWSE },
                                         onResumeFile = { enter(Page.VIEW) }
@@ -753,7 +755,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                         val uri = selectedUri!!
                                         AuroraTextButton(enabled = !busy, onClick = {
                                             page = when (page) {
-                                                Page.SAVE -> leaveSave()
+                                                Page.SAVE -> preparedFrom
                                                 Page.REMOVE -> removeFrom
                                                 else -> originPage
                                             }
@@ -839,15 +841,6 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         }
         // Drawn last so it covers the main screen; it uses the activity window insets (see FileToolsDialog).
         FileToolsDialog(fileTools)
-        val quickUri = selectedUri
-        if (quickOpen && quickUri != null) QuickCleanPage(
-            uri = quickUri, name = fileName, mime = mime, kind = kind, fields = fields,
-            inspecting = inspecting, inspectError = inspectError, editAvailable = editAvailable, editValues = editValues,
-            busy = busy, error = quickError,
-            background = { AuroraBackground({ 0f }, customPhotoBitmap, previewThemes) },
-            onBack = { quickOpen = false; quickFlow = false; quickError = null; page = originPage },
-            onRemove = { prepareMetadata(false) }, onSaveEdits = { prepareMetadata(true) }
-        )
         }
     }
 }
@@ -884,7 +877,7 @@ private fun Header(home: Boolean) {
 private fun HomePage(
     currentName: String?, media: List<DeviceMedia>, loading: Boolean, recent: List<HistoryEntry>,
     reloadTick: Int, onCategory: (Page) -> Unit, onHistory: () -> Unit, onBatch: () -> Unit,
-    onResize: () -> Unit, onInspect: () -> Unit, onRemove: () -> Unit, onEdit: () -> Unit, onScanned: (Uri) -> Unit,
+    onResize: () -> Unit, onInspect: () -> Unit, onRemove: () -> Unit, onEdit: () -> Unit, onQuickClean: () -> Unit,
     onBrowse: () -> Unit, onResumeFile: () -> Unit
 ) {
     val folders = remember(media) { media.mapNotNull { it.folder }.distinct().size }
@@ -900,7 +893,7 @@ private fun HomePage(
             Text("Indexed files and folders · processing this session", style = MaterialTheme.typography.bodySmall, color = Muted)
             AuroraGlassButton("Batch Clean", Icons.Default.Collections, onBatch)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                HomeFolderScan(Modifier.weight(1f), onScanned)
+                AuroraOutlinedButton(onClick = onQuickClean, modifier = Modifier.weight(1f)) { Text("Quick Clean") }
                 AuroraOutlinedButton(onClick = onBrowse, modifier = Modifier.weight(1f)) { Text("Browse All Files") }
             }
         }
