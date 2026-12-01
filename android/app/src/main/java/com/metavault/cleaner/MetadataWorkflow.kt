@@ -63,9 +63,21 @@ internal fun MetadataFileInfo(uri: Uri, name: String, mime: String) {
     }
     val preview = rememberPreview(uri, family(name, mime), mime)
     AuroraGlassCard {
-        Text(name, style = MaterialTheme.typography.titleMedium)
+        Text(
+            text = name,
+            style = MaterialTheme.typography.titleMedium,
+            color = TextMain,
+            softWrap = true
+        )
         Text("${mime.ifBlank { "Unknown type" }} · ${bytes?.let(::sizeText) ?: "Size unavailable"}", color = Muted)
-        preview?.bitmap?.let { Image(it.asImageBitmap(), "File preview", Modifier.fillMaxWidth().height(120.dp)) }
+        preview?.bitmap?.let {
+            Image(
+                bitmap = it.asImageBitmap(),
+                contentDescription = "File preview",
+                modifier = Modifier.fillMaxWidth().heightIn(min = 220.dp, max = 340.dp),
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit
+            )
+        }
         preview?.text?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall) }
     }
 }
