@@ -56,6 +56,8 @@ def run():
         select("Compress Files", scroll=True)
         screenshot("home-resize.png")
         select("Compress Files", tap=True)
+        select("Choose photo")
+        select("Advanced", tap=True)
         select("Choose file", tap=True)
         select("Show roots", tap=True)
         select("Downloads", tap=True)
