@@ -95,7 +95,8 @@ import java.util.Locale
 private enum class Page(val label: String) {
     HOME("Home"), BROWSE("Browse"), PHOTOS("Photos"), VIDEOS("Videos"),
     AUDIO("Audio"), PDFS("PDF files"), DOCS("Documents"), CLEANER("Cleaner"),
-    HISTORY("History"), SETTINGS("Settings"), ABOUT("About"), APPEARANCE("Appearance")
+    HISTORY("History"), SETTINGS("Settings"), ABOUT("About"), APPEARANCE("Appearance"),
+    VIEW("View metadata")
 }
 
 private val LibraryPages = setOf(Page.PHOTOS, Page.VIDEOS, Page.AUDIO, Page.PDFS, Page.DOCS)
@@ -290,6 +291,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     var selectedUri by remember { mutableStateOf<Uri?>(null) }
     var fileName by remember { mutableStateOf("No file selected") }
     var mime by remember { mutableStateOf("image/jpeg") }
+    var fileSize by remember { mutableStateOf<Long?>(null) }
     var convert by remember { mutableStateOf(false) }
     var output by remember { mutableStateOf("image/jpeg") }
     var busy by remember { mutableStateOf(false) }
@@ -406,16 +408,20 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
             }
             selectedUri = uri
             fileName = "No file selected"
+            fileSize = null
             runCatching {
-                context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                    if (c.moveToFirst()) fileName = c.getString(0) ?: "Selected file"
+                context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        fileName = c.getString(0) ?: "Selected file"
+                        if (!c.isNull(1)) fileSize = c.getLong(1).takeIf { it >= 0 }
+                    }
                 }
             }
             mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
             if (fileName == "No file selected") fileName = uri.lastPathSegment?.substringAfterLast('/') ?: "Selected file"
             readyBytes = null
             status = "File selected."
-            page = Page.CLEANER
+            page = Page.VIEW
         }
     }
     val writeConsentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
@@ -424,8 +430,8 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     }
 
     fun openMedia(item: DeviceMedia) {
-        selectedUri = item.uri; fileName = item.name; mime = item.mime
-        readyBytes = null; status = "File selected."; page = Page.CLEANER
+        selectedUri = item.uri; fileName = item.name; mime = item.mime; fileSize = item.size
+        readyBytes = null; status = "File selected."; page = Page.VIEW
     }
 
     fun overwriteOriginal(uri: Uri, bytes: ByteArray, label: String, detail: String, backup: File, retried: Boolean = false) {
@@ -618,9 +624,24 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                         onResize = { fileTools.open(null) },
                                         onInspect = { picker.launch(arrayOf("*/*")) },
                                         onBrowse = { page = Page.BROWSE },
-                                        onResumeFile = { page = Page.CLEANER }
+                                        onResumeFile = { page = Page.VIEW }
                                     )
                                     Page.BROWSE -> BrowsePage(counts = counts, accessByPage = accessByPage, onCategory = { page = it }, onPick = { picker.launch(arrayOf("*/*")) })
+                                    Page.VIEW -> ViewMetadataPage(
+                                        fileName = fileName, mime = mime, size = fileSize, kind = kind, uri = selectedUri,
+                                        fields = fields, inspecting = inspecting, inspectError = inspectError,
+                                        locationMayBeHidden = !hasLocationAccess,
+                                        onLocationAccess = { locationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) },
+                                        busy = busy,
+                                        viewerBackground = { AuroraBackground({ 0f }, customPhotoBitmap, previewThemes) },
+                                        onChangeFile = { if (!busy) page = Page.BROWSE },
+                                        onRemove = { page = Page.CLEANER },
+                                        preview = {
+                                            val shown = selectedUri
+                                            if (shown != null && (kind == MetadataEngine.Kind.IMAGE || mime.startsWith("video/")))
+                                                Thumb(shown, 720, Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(16.dp)), Icons.Default.Image)
+                                        }
+                                    )
                                     Page.CLEANER -> CleanerPage(
                                         fileName = fileName, mime = mime, hasFile = selectedUri != null,
                                         isImage = kind == MetadataEngine.Kind.IMAGE,
@@ -628,6 +649,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                         busy = busy, status = status, ready = readyBytes != null,
                                         onBatch = { batch.visible = true },
                                         onTools = { fileTools.open(selectedUri) },
+                                        onView = { page = Page.VIEW },
                                         onChangeFile = { if (!busy) page = Page.BROWSE },
                                         onClean = {
                                             val uri = selectedUri
@@ -1036,7 +1058,7 @@ private fun CleanerPage(
     fileName: String, mime: String, hasFile: Boolean, isImage: Boolean,
     convert: Boolean, onConvert: (Boolean) -> Unit, output: String, onOutput: (String) -> Unit,
     busy: Boolean, status: String, ready: Boolean,
-    onChangeFile: () -> Unit, onClean: () -> Unit, onBatch: () -> Unit, onTools: () -> Unit,
+    onChangeFile: () -> Unit, onClean: () -> Unit, onBatch: () -> Unit, onTools: () -> Unit, onView: () -> Unit,
     extra: @Composable () -> Unit,
     result: @Composable () -> Unit
 ) {
@@ -1065,6 +1087,7 @@ private fun CleanerPage(
                 }
                 AuroraTextButton(onClick = onChangeFile, enabled = !busy) { Text("Change") }
             }
+            AuroraTextButton(onClick = onView, enabled = !busy) { Text("View all metadata") }
         }
         extra()
         if (isImage) {
@@ -1229,6 +1252,7 @@ private fun StableGlassBottomBar(page: Page, enabled: Boolean, onPageSelected: (
     val activeTab = when (page) {
         Page.PHOTOS, Page.VIDEOS, Page.AUDIO, Page.PDFS, Page.DOCS -> Page.BROWSE
         Page.ABOUT, Page.APPEARANCE -> Page.SETTINGS
+        Page.VIEW -> Page.CLEANER
         else -> page
     }
     val tabs = remember { listOf(Page.HOME, Page.BROWSE, Page.CLEANER, Page.HISTORY, Page.SETTINGS) }
