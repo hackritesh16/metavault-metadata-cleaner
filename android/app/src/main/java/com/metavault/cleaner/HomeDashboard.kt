@@ -102,12 +102,12 @@ internal fun HomeFolderScan(modifier: Modifier, onFile: (Uri) -> Unit) {
     val context = LocalContext.current
     var tree by remember { mutableStateOf<Uri?>(null) }
     val picker = rememberLauncherForActivityResult(LocalFolder) { tree = it }
-    AuroraOutlinedButton(onClick = { picker.launch(null) }, modifier = modifier) { Text("Scan Folder") }
+    AuroraOutlinedButton(onClick = { picker.launch(null) }, modifier = modifier) { Text("Quick Clean") }
     val folder = tree ?: return
     val listing by produceState<Result<FolderListing>?>(null, folder) {
         value = withContext(Dispatchers.IO) { runCatching { scanFolder(context, folder) } }
     }
-    AlertDialog(onDismissRequest = { tree = null }, title = { Text("Scan Folder") }, text = {
+    AlertDialog(onDismissRequest = { tree = null }, title = { Text("Quick Clean") }, text = {
         val result = listing
         val scan = result?.getOrNull()
         when {

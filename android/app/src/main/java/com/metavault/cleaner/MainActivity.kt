@@ -300,6 +300,11 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     var mime by remember { mutableStateOf("image/jpeg") }
     var originPage by remember { mutableStateOf(Page.HOME) }
     var removeFrom by remember { mutableStateOf(Page.HOME) }
+    // Quick Clean: a full-screen metadata page over the selected file. quickFlow remembers that the Copy ready
+    // screen was reached from it, so Back returns there.
+    var quickOpen by remember { mutableStateOf(false) }
+    var quickFlow by remember { mutableStateOf(false) }
+    var quickError by remember { mutableStateOf<String?>(null) }
     var preparedFrom by remember { mutableStateOf(Page.REMOVE) }
     var pendingPage by rememberSaveable { mutableStateOf(Page.VIEW) }
     var expectedEdits by remember { mutableStateOf(emptyMap<String, String>()) }
@@ -341,10 +346,15 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         }
     }
 
+    fun leaveSave(): Page {
+        if (quickFlow) quickOpen = true
+        return preparedFrom
+    }
+
     BackHandler(enabled = page != Page.HOME || busy) {
         if (busy) say("Please wait for the current file operation to finish.")
         else page = when (page) {
-            Page.SAVE -> preparedFrom
+            Page.SAVE -> leaveSave()
             Page.REMOVE -> removeFrom
             Page.EDIT, Page.VIEW -> originPage
             in LibraryPages -> Page.BROWSE
@@ -449,6 +459,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     }
     fun enter(destination: Page, pick: Boolean = false, types: Array<String> = arrayOf("*/*")) {
         if (busy) return
+        quickFlow = false
         if (destination == Page.REMOVE) removeFrom = page
         if (page !in listOf(Page.VIEW, Page.EDIT, Page.REMOVE, Page.SAVE)) originPage = page
         pendingPage = destination
@@ -464,6 +475,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     }
 
     fun openMedia(item: DeviceMedia) {
+        quickFlow = false
         selectedUri = item.uri; fileName = item.name; mime = item.mime
         readyBytes = null; status = "File selected."; page = Page.CLEANER
     }
@@ -492,7 +504,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                     history = listOf(HistoryEntry(label, detail)) + history
                     readyBytes = null
                     sourceFormatBytes = null
-                    if (page == Page.SAVE) page = preparedFrom
+                    if (page == Page.SAVE) page = leaveSave()
                     thumbCache.evictAll()
                     metadataReloadTick++
                     reloadTick++
@@ -552,7 +564,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                     history = listOf(HistoryEntry(name, lastAction)) + history
                     readyBytes = null
                     sourceFormatBytes = null
-                    page = preparedFrom
+                    page = leaveSave()
                 }
             } catch (e: Exception) {
                 say("Save failed: ${e.localizedMessage}. You can choose another folder or name.")
@@ -590,6 +602,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         val changes = if (edit) changedMetadata(fields.orEmpty(), editValues) else emptyMap()
         if (edit && (!editAvailable || changes.isEmpty())) return
         busy = true
+        quickError = null
         status = if (edit) "Applying changes…" else "Preparing cleaned copy…"
         scope.launch {
             try {
@@ -612,8 +625,10 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                 status = result.note
                 preparedFrom = page
                 page = Page.SAVE
+                quickOpen = false
             } catch (e: Exception) {
                 status = e.localizedMessage ?: "Metadata processing failed."
+                quickError = status
             } finally { busy = false }
         }
     }
@@ -719,7 +734,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                         media = deviceMedia, loading = libraryLoading,
                                         recent = (fileTools.history + history).sortedByDescending { it.recordedAt },
                                         reloadTick = reloadTick, onCategory = { page = it }, onHistory = { page = Page.HISTORY },
-                                        onInspect = { enter(Page.VIEW) }, onScanned = ::inspectDocument,
+                                        onInspect = { enter(Page.VIEW) }, onScanned = { inspectDocument(it); quickFlow = true; quickOpen = true },
                                         onRemove = { enter(Page.REMOVE) }, onEdit = { enter(Page.EDIT) },
                                         onBrowse = { page = Page.BROWSE },
                                         onResumeFile = { enter(Page.VIEW) }
@@ -738,7 +753,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                         val uri = selectedUri!!
                                         AuroraTextButton(enabled = !busy, onClick = {
                                             page = when (page) {
-                                                Page.SAVE -> preparedFrom
+                                                Page.SAVE -> leaveSave()
                                                 Page.REMOVE -> removeFrom
                                                 else -> originPage
                                             }
@@ -824,6 +839,15 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         }
         // Drawn last so it covers the main screen; it uses the activity window insets (see FileToolsDialog).
         FileToolsDialog(fileTools)
+        val quickUri = selectedUri
+        if (quickOpen && quickUri != null) QuickCleanPage(
+            uri = quickUri, name = fileName, mime = mime, kind = kind, fields = fields,
+            inspecting = inspecting, inspectError = inspectError, editAvailable = editAvailable, editValues = editValues,
+            busy = busy, error = quickError,
+            background = { AuroraBackground({ 0f }, customPhotoBitmap, previewThemes) },
+            onBack = { quickOpen = false; quickFlow = false; quickError = null; page = originPage },
+            onRemove = { prepareMetadata(false) }, onSaveEdits = { prepareMetadata(true) }
+        )
         }
     }
 }
@@ -874,7 +898,7 @@ private fun HomePage(
                 HomeMetric("Folders", if (loading) "…" else folders.toString())
             }
             Text("Indexed files and folders · processing this session", style = MaterialTheme.typography.bodySmall, color = Muted)
-            AuroraGlassButton("Quick Clean", Icons.Default.Collections, onBatch)
+            AuroraGlassButton("Batch Clean", Icons.Default.Collections, onBatch)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 HomeFolderScan(Modifier.weight(1f), onScanned)
                 AuroraOutlinedButton(onClick = onBrowse, modifier = Modifier.weight(1f)) { Text("Browse All Files") }
