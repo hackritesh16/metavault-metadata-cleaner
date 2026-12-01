@@ -304,6 +304,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     var quickFlow by remember { mutableStateOf(false) }
     var preparedFrom by remember { mutableStateOf(Page.REMOVE) }
     var pendingPage by rememberSaveable { mutableStateOf(Page.VIEW) }
+    var browseForMetadata by rememberSaveable { mutableStateOf(false) }
     var expectedEdits by remember { mutableStateOf(emptyMap<String, String>()) }
     var sourceFormatBytes by remember { mutableStateOf<ByteArray?>(null) }
     var sourceFormat by remember { mutableStateOf("") }
@@ -445,12 +446,14 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
             readyBytes = null
             status = "File selected."
             if (page !in listOf(Page.VIEW, Page.EDIT, Page.REMOVE, Page.SAVE)) originPage = page
-            page = Page.VIEW
+            page = if (browseForMetadata) pendingPage else Page.VIEW
+            browseForMetadata = false
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             inspectDocument(uri)
             page = pendingPage
+            browseForMetadata = false
         }
     }
     fun enter(destination: Page, pick: Boolean = false, types: Array<String> = arrayOf("*/*")) {
@@ -473,7 +476,9 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     fun openMedia(item: DeviceMedia) {
         quickFlow = false
         selectedUri = item.uri; fileName = item.name; mime = item.mime
-        readyBytes = null; status = "File selected."; page = Page.CLEANER
+        readyBytes = null; status = "File selected."
+        page = if (browseForMetadata) pendingPage else Page.CLEANER
+        browseForMetadata = false
     }
 
     fun overwriteOriginal(uri: Uri, bytes: ByteArray, label: String, detail: String, backup: File, retried: Boolean = false, verify: (Uri) -> Unit = {}) {
@@ -713,6 +718,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                 onRequestAccess = { requestedCategory = page }, onAppPermissions = openAppPermissions,
                                 onOpen = { openMedia(it) },
                                 onSystemPick = {
+                                    if (browseForMetadata) pendingPage = Page.VIEW
                                     enter(Page.VIEW, true,
                                         when (page) {
                                             Page.PHOTOS -> arrayOf("image/jpeg", "image/png", "image/webp")
@@ -736,12 +742,24 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                         media = deviceMedia, loading = libraryLoading,
                                         recent = (fileTools.history + history).sortedByDescending { it.recordedAt },
                                         reloadTick = reloadTick, onCategory = { page = it }, onHistory = { page = Page.HISTORY },
-                                        onInspect = { enter(Page.VIEW) }, onQuickClean = { if (!busy) quickPicker.launch(arrayOf("*/*")) },
+                                        onInspect = {
+                                            if (!busy) {
+                                                browseForMetadata = true
+                                                pendingPage = Page.VIEW
+                                                originPage = Page.HOME
+                                                page = Page.BROWSE
+                                            }
+                                        }, onQuickClean = { if (!busy) quickPicker.launch(arrayOf("*/*")) },
                                         onRemove = { enter(Page.REMOVE) }, onEdit = { enter(Page.EDIT) },
-                                        onBrowse = { page = Page.BROWSE },
+                                        onBrowse = { browseForMetadata = false; page = Page.BROWSE },
                                         onResumeFile = { enter(Page.VIEW) }
                                     )
-                                    Page.BROWSE -> BrowsePage(counts = counts, accessByPage = accessByPage, onCategory = { page = it }, onPick = { enter(Page.VIEW, true) })
+                                    Page.BROWSE -> BrowsePage(counts = counts, accessByPage = accessByPage, onCategory = { page = it }, onPick = {
+                                        if (browseForMetadata) {
+                                            pendingPage = Page.VIEW
+                                            picker.launch(arrayOf("*/*"))
+                                        } else enter(Page.VIEW, true)
+                                    })
                                     Page.CLEANER -> {
                                         PageHeading("Cleaner", "Choose a metadata action for your file.")
                                         if (selectedUri == null) Text("No file selected", color = Muted) else Text(fileName)
@@ -776,7 +794,8 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                                     if (!hasLocationAccess) AuroraTextButton(onClick = { locationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) }) { Text("Allow location metadata") }
                                                     AdvancedMetadataEntry(uri, enabled = !busy, background = { AuroraBackground({ 0f }, customPhotoBitmap, previewThemes) })
                                                 }
-                                                AuroraGlassButton("Remove Metadata", Icons.Default.CleaningServices, { enter(Page.REMOVE) }, enabled = supported)
+                                                AuroraGlassButton("Remove Metadata", Icons.Default.CleaningServices, { prepareMetadata(false) },
+                                                    enabled = supported && !busy && !inspecting && inspectError == null)
                                             }
                                             Page.REMOVE -> {
                                                 MetadataRemovalSummary(kind, fields.orEmpty())
