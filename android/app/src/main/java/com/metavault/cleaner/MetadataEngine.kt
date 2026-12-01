@@ -97,6 +97,13 @@ object MetadataEngine {
             .distinctBy { it.second }
     }
 
+    /**
+     * Labels of every EXIF value [inspect] can list. The View Metadata page uses this to group the
+     * engine's own result, so it never has to scan the file a second time.
+     */
+    internal fun exifLabels(): Set<String> =
+        (DISPLAY_TAGS.map { it.first } + ALL_EXIF.map { it.first }).toSet()
+
     /** Fields the UI may let the user edit. Value null/blank removes the tag. */
     val EDITABLE_IMAGE_TAGS = linkedMapOf(
         "Artist" to ExifInterface.TAG_ARTIST,
