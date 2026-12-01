@@ -77,7 +77,8 @@ private fun fieldGroup(key: String): String = when {
 internal fun MetadataGroups(fields: List<MetaField>, kind: MetadataEngine.Kind) {
     if (fields.isEmpty()) Text(if (kind == MetadataEngine.Kind.UNSUPPORTED) "Unsupported file format" else "No fields to display", color = Muted)
     remember(fields) { fields.groupBy { fieldGroup(it.key) } }.forEach { (title, group) ->
-        var expanded by rememberSaveable(title) { mutableStateOf(false) }
+        // The View screen should show all detected metadata immediately; users may collapse long groups.
+        var expanded by rememberSaveable(title) { mutableStateOf(true) }
         AuroraGlassCard {
             AuroraTextButton(onClick = { expanded = !expanded }) {
                 Text("$title (${group.size}) · " + if (expanded) "Show less" else "Show more")
