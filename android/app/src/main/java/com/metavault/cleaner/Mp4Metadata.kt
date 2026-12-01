@@ -93,7 +93,7 @@ internal object Mp4Metadata {
             tags.filterKeys { it !in structural }.map { (key, value) ->
                 val label = editable.entries.firstOrNull { it.value == key }?.key
                     ?: key.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
-                MetaField(label, value.take(500))
+                MetaField(label, value)
             }
         }
 

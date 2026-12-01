@@ -1,0 +1,126 @@
+package com.metavault.cleaner
+
+import android.content.Context
+import android.net.Uri
+import android.webkit.MimeTypeMap
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+internal fun metadataExtension(name: String, mime: String): String =
+    name.substringAfterLast('.', "").lowercase().ifBlank {
+        MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: error("Unknown output extension")
+    }
+
+internal fun changedMetadata(original: List<MetaField>, values: Map<String, String>): Map<String, String> {
+    val before = original.associate { it.key to it.value }
+    return values.filter { (key, value) -> value != before[key].orEmpty() }
+}
+
+internal fun verifyMetadataEdits(context: Context, uri: Uri, ext: String, expected: Map<String, String>) {
+    val saved = if (ext == "mp3") Mp3Metadata.inspect(MetadataEngine.load(context, uri))
+        else MetadataEngine.inspect(context, uri, "saved.$ext", "")
+    expected.forEach { (key, value) ->
+        val actual = saved.firstOrNull { it.key == key }?.value.orEmpty()
+        check(actual == value.ifBlank { "" }) { "Saved field could not be verified: $key" }
+    }
+}
+
+// Convert from the prepared copy each time so repeated format changes never compound quality loss.
+internal fun convertMetadataCopy(context: Context, bytes: ByteArray, ext: String, edits: Map<String, String>): ByteArray {
+    val format = Output.entries.first { it.ext == ext }
+    val source = File.createTempFile("metadata-source-", ".tmp", context.cacheDir)
+    try {
+        val output = File.createTempFile("metadata-output-", ".$ext", context.cacheDir)
+        try {
+            source.writeBytes(bytes)
+            transformImage(source, output, TransformPlan(image = format, quality = 96)) {}
+            val uri = Uri.fromFile(output)
+            if (edits.isEmpty()) return MetadataEngine.load(context, uri)
+            return MetadataEngine.editImage(context, uri, edits.mapKeys { MetadataEngine.EDITABLE_IMAGE_TAGS.getValue(it.key) }).bytes
+        } finally { output.delete() }
+    } finally { source.delete() }
+}
+
+@Composable
+internal fun MetadataFileInfo(uri: Uri, name: String, mime: String) {
+    val context = LocalContext.current
+    val bytes by produceState<Long?>(null, uri) {
+        value = withContext(Dispatchers.IO) { runCatching { toolSource(context, uri).size }.getOrNull() }
+    }
+    val preview = rememberPreview(uri, family(name, mime), mime)
+    AuroraGlassCard {
+        Text(name, style = MaterialTheme.typography.titleMedium)
+        Text("${mime.ifBlank { "Unknown type" }} · ${bytes?.let(::sizeText) ?: "Size unavailable"}", color = Muted)
+        preview?.bitmap?.let { Image(it.asImageBitmap(), "File preview", Modifier.fillMaxWidth().height(120.dp)) }
+        preview?.text?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall) }
+    }
+}
+
+private fun fieldGroup(key: String): String = when {
+    key.contains("GPS", true) -> "Location"
+    listOf("XMP", "IPTC", "ICC", "C2PA", "block", "chunk", "segment", "APP").any { key.contains(it, true) } -> "Embedded metadata"
+    key.contains("date", true) || key.contains("time", true) -> "Dates and times"
+    else -> "File metadata"
+}
+
+@Composable
+internal fun MetadataGroups(fields: List<MetaField>, kind: MetadataEngine.Kind) {
+    if (fields.isEmpty()) Text(if (kind == MetadataEngine.Kind.UNSUPPORTED) "Unsupported file format" else "No fields to display", color = Muted)
+    remember(fields) { fields.groupBy { fieldGroup(it.key) } }.forEach { (title, group) ->
+        var expanded by rememberSaveable(title) { mutableStateOf(false) }
+        AuroraGlassCard {
+            AuroraTextButton(onClick = { expanded = !expanded }) {
+                Text("$title (${group.size}) · " + if (expanded) "Show less" else "Show more")
+            }
+            if (expanded) group.forEach {
+                Text(it.key, style = MaterialTheme.typography.labelMedium, color = Muted)
+                Text(it.value, style = TechnicalLabel)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun MetadataRemovalSummary(kind: MetadataEngine.Kind, fields: List<MetaField>) {
+    AuroraGlassCard {
+        Text("Cleaning scope", style = MaterialTheme.typography.titleMedium)
+        Text(when (kind) {
+            MetadataEngine.Kind.IMAGE -> "Remove supported EXIF, GPS and embedded metadata blocks. Orientation and some format-specific data may remain."
+            MetadataEngine.Kind.MP3 -> "Remove supported ID3v1 and ID3v2 tags while preserving audio frames."
+            MetadataEngine.Kind.MP4 -> "Remove supported MP4 container tags. Stream-level metadata may remain."
+            MetadataEngine.Kind.PDF -> "Clear document Info and catalog XMP. Page content and attachments remain."
+            MetadataEngine.Kind.OFFICE -> "Clear supported Office core and application properties. Embedded files and revision history remain."
+            else -> "This format is available for inspection only."
+        })
+        val candidates = fields.filter { f -> f.key in MetadataEngine.editableFields(kind) ||
+            f.key in MetadataEngine.EDITABLE_IMAGE_TAGS || f.key.contains("GPS", true) || f.key.contains("XMP", true) }
+        if (candidates.isNotEmpty()) Text("Found: " + candidates.map { it.key }.distinct().take(5).joinToString(), color = Muted)
+        Text("Prepare a copy to review before saving.", color = Muted)
+    }
+}
+
+@Composable
+internal fun MetadataEditor(kind: MetadataEngine.Kind, editable: Boolean, fields: List<MetaField>?, values: MutableMap<String,String>, busy: Boolean) {
+    if (fields == null) return
+    if (!editable) {
+        Text("Editing is unavailable for this file.", color = Muted)
+        return
+    }
+    val labels = if (kind == MetadataEngine.Kind.IMAGE) MetadataEngine.EDITABLE_IMAGE_TAGS.keys else MetadataEngine.editableFields(kind)
+    AuroraGlassCard {
+        labels.forEach { label ->
+            OutlinedTextField(value = values[label].orEmpty(), onValueChange = { values[label] = it },
+                label = { Text(label) }, enabled = !busy, singleLine = true, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}

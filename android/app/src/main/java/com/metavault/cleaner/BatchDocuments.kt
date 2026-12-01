@@ -32,9 +32,9 @@ internal fun retainWriteGrant(context: Context, uri: Uri) {
         Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
 }
 
-internal fun replaceVerified(context: Context, target: Uri, name: String, bytes: ByteArray): String {
+internal fun replaceVerified(context: Context, target: Uri, name: String, bytes: ByteArray, verify: (Uri) -> Unit = {}): String {
     val backup = backupOriginal(context, target, name)
-    writeWithRecovery(context, target, bytes, backup)
+    writeWithRecovery(context, target, bytes, backup, verify)
     return name
 }
 
@@ -61,11 +61,11 @@ internal fun backupOriginal(context: Context, uri: Uri, name: String): File {
     }
 }
 
-internal fun writeWithRecovery(context: Context, target: Uri, bytes: ByteArray, backup: File) {
+internal fun writeWithRecovery(context: Context, target: Uri, bytes: ByteArray, backup: File, verify: (Uri) -> Unit = {}) {
     val resolver = context.contentResolver
-    writeWithRecovery(bytes, backup,
-        openWriter = { resolver.openOutputStream(target, "wt") ?: error("Cannot open file for writing") },
-        openReader = { resolver.openInputStream(target) ?: error("Cannot verify saved file") })
+    val reader = { resolver.openInputStream(target) ?: error("Cannot verify saved file") }
+    writeWithRecovery(backup, openWriter = { resolver.openOutputStream(target, "wt") ?: error("Cannot write file") },
+        openReader = reader, write = { it.write(bytes) }, verify = { verifySavedBytes(bytes, reader); verify(target) })
 }
 
 internal data class FolderEntry(val uri: Uri, val name: String, val directory: Boolean)
@@ -102,7 +102,7 @@ internal class ExportFolder(private val context: Context, private val tree: Uri?
         return matches
     }
 
-    fun newCopy(bytes: ByteArray, name: String, mime: String, sources: Set<Pair<String?, String>>): String {
+    fun newCopy(bytes: ByteArray, name: String, mime: String, sources: Set<Pair<String?, String>>, verify: (Uri) -> Unit = {}): String {
         val uri = if (tree != null) {
             val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
             DocumentsContract.createDocument(resolver, parent, mime, name)
@@ -126,7 +126,7 @@ internal class ExportFolder(private val context: Context, private val tree: Uri?
         }
         writeVerifiedCopy(bytes,
             openWriter = { resolver.openOutputStream(uri) ?: error("Cannot write the new file") },
-            openReader = { resolver.openInputStream(uri) ?: error("Cannot verify the new file") }, deleteNew = ::deleteNew)
+            openReader = { resolver.openInputStream(uri) ?: error("Cannot verify the new file") }, deleteNew = ::deleteNew, verify = { verify(uri) })
         if (tree == null && Build.VERSION.SDK_INT >= 29) {
             try {
                 check(resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null) == 1)
@@ -168,14 +168,14 @@ internal class SelectedSources(private val context: Context, uris: Collection<Ur
 
 internal suspend fun saveCopy(
     context: Context, tree: Uri?, bytes: ByteArray, stem: String, ext: String, mime: String,
-    sources: SelectedSources, decide: suspend (NameClash) -> CollisionChoice
+    sources: SelectedSources, decide: suspend (NameClash) -> CollisionChoice, verify: (Uri) -> Unit = {}
 ): String? {
     val folder = ExportFolder(context, tree)
     return exportNamed(stem, ext, folder::entries,
         replaceable = { !it.directory && !sources.contains(it.uri) },
-        decide = decide, create = { folder.newCopy(bytes, it, mime, sources.keys) },
+        decide = decide, create = { folder.newCopy(bytes, it, mime, sources.keys, verify) },
         replace = {
             if (tree != null) retainWriteGrant(context, tree)
-            replaceVerified(context, it.uri, it.name, bytes)
+            replaceVerified(context, it.uri, it.name, bytes, verify)
         })
 }

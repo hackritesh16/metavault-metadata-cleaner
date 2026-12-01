@@ -72,11 +72,12 @@ internal fun prepareBatchCopy(
 
 /** The destination must be a newly created document. Reopen it after closing the writer. */
 internal fun writeVerifiedCopy(
-    bytes: ByteArray, openWriter: () -> OutputStream, openReader: () -> InputStream, deleteNew: () -> Boolean
+    bytes: ByteArray, openWriter: () -> OutputStream, openReader: () -> InputStream, deleteNew: () -> Boolean, verify: () -> Unit = {}
 ) {
     try {
         openWriter().use { it.write(bytes) }
         verifySavedBytes(bytes, openReader)
+        verify()
     } catch (failure: Exception) {
         if (!runCatching(deleteNew).getOrDefault(false)) {
             throw IllegalStateException("Could not verify or delete the new file. Check the output folder.", failure)

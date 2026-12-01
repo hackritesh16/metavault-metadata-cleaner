@@ -51,7 +51,7 @@ internal object PdfMetadata {
                     else -> information.getCustomMetadataValue(key)
                 }
                 if (!value.isNullOrBlank()) {
-                    fields += MetaField(key, value.trim().take(500))
+                    fields += MetaField(key, value)
                 }
             }
 

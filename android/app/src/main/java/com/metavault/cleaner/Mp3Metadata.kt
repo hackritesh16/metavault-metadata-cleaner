@@ -103,7 +103,7 @@ internal object Mp3Metadata {
         if (start > bytes.size) return null
         val raw = bytes.copyOfRange(start, bytes.size)
         return (if (enc == 0) String(raw, Charsets.ISO_8859_1) else String(raw, Charsets.UTF_16))
-            .trim('\u0000', ' ', '\r', '\n').take(500).takeIf { it.isNotBlank() }
+            .trim('\u0000', ' ', '\r', '\n').takeIf { it.isNotBlank() }
     }
 
     fun inspect(bytes: ByteArray): List<MetaField> {

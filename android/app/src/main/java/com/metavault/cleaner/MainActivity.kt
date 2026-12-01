@@ -93,6 +93,7 @@ import java.util.Date
 import java.util.Locale
 
 private enum class Page(val label: String) {
+    VIEW("View Metadata"), REMOVE("Remove Metadata"), EDIT("Edit Metadata"), SAVE("Advanced Save"),
     HOME("Home"), BROWSE("Browse"), PHOTOS("Photos"), VIDEOS("Videos"),
     AUDIO("Audio"), PDFS("PDF files"), DOCS("Documents"), CLEANER("Cleaner"),
     HISTORY("History"), SETTINGS("Settings"), ABOUT("About"), APPEARANCE("Appearance")
@@ -277,7 +278,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     var customPhotoUri by remember { mutableStateOf(context.getSharedPreferences("metavault_ui", Context.MODE_PRIVATE).getString("background_photo", null)) }
     val previewThemes = AppearanceState.current.preview
     val homeScrollState = rememberScrollState()
-    val otherScrollState = rememberScrollState()
+    val otherScrollState = key(page) { rememberScrollState() }
     val mainScrollState = if (page == Page.HOME) homeScrollState else otherScrollState
     var status by remember { mutableStateOf("Your files stay on this device.") }
     var customPhotoBitmap by remember(customPhotoUri) { mutableStateOf<Bitmap?>(null) }
@@ -297,8 +298,13 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     var selectedUri by remember { mutableStateOf<Uri?>(null) }
     var fileName by remember { mutableStateOf("No file selected") }
     var mime by remember { mutableStateOf("image/jpeg") }
-    var convert by remember { mutableStateOf(false) }
-    var output by remember { mutableStateOf("image/jpeg") }
+    var originPage by remember { mutableStateOf(Page.HOME) }
+    var removeFrom by remember { mutableStateOf(Page.HOME) }
+    var preparedFrom by remember { mutableStateOf(Page.REMOVE) }
+    var pendingPage by rememberSaveable { mutableStateOf(Page.VIEW) }
+    var expectedEdits by remember { mutableStateOf(emptyMap<String, String>()) }
+    var sourceFormatBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var sourceFormat by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var readyBytes by remember { mutableStateOf<ByteArray?>(null) }
     var outBase by remember { mutableStateOf("metavault-clean") }
@@ -338,6 +344,9 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     BackHandler(enabled = page != Page.HOME || busy) {
         if (busy) say("Please wait for the current file operation to finish.")
         else page = when (page) {
+            Page.SAVE -> preparedFrom
+            Page.REMOVE -> removeFrom
+            Page.EDIT, Page.VIEW -> originPage
             in LibraryPages -> Page.BROWSE
             Page.ABOUT, Page.APPEARANCE -> Page.SETTINGS
             else -> Page.HOME
@@ -429,17 +438,26 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
             if (fileName == "No file selected") fileName = uri.lastPathSegment?.substringAfterLast('/') ?: "Selected file"
             readyBytes = null
             status = "File selected."
-            page = Page.CLEANER
+            if (page !in listOf(Page.VIEW, Page.EDIT, Page.REMOVE, Page.SAVE)) originPage = page
+            page = Page.VIEW
     }
-    var prepareCleanCopy by remember { mutableStateOf(false) }
-    val removePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             inspectDocument(uri)
-            convert = false
-            prepareCleanCopy = true
+            page = pendingPage
         }
     }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(::inspectDocument) }
+    fun enter(destination: Page, pick: Boolean = false, types: Array<String> = arrayOf("*/*")) {
+        if (busy) return
+        if (destination == Page.REMOVE) removeFrom = page
+        if (page !in listOf(Page.VIEW, Page.EDIT, Page.REMOVE, Page.SAVE)) originPage = page
+        pendingPage = destination
+        readyBytes = null
+        sourceFormatBytes = null
+        expectedEdits = emptyMap()
+        status = ""
+        if (selectedUri == null || pick) picker.launch(types) else page = destination
+    }
     val writeConsentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) retryOverwrite.value?.invoke()
         else { say("Permission to overwrite was not granted. Your original is unchanged."); busy = false }
@@ -450,12 +468,12 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         readyBytes = null; status = "File selected."; page = Page.CLEANER
     }
 
-    fun overwriteOriginal(uri: Uri, bytes: ByteArray, label: String, detail: String, backup: File, retried: Boolean = false) {
+    fun overwriteOriginal(uri: Uri, bytes: ByteArray, label: String, detail: String, backup: File, retried: Boolean = false, verify: (Uri) -> Unit = {}) {
         scope.launch {
             busy = true
             val outcome: Pair<String, IntentSender?> = withContext(Dispatchers.IO) {
                 try {
-                    writeWithRecovery(context, uri, bytes, backup)
+                    writeWithRecovery(context, uri, bytes, backup, verify)
                     "ok" to null
                 } catch (e: SecurityException) {
                     if (Build.VERSION.SDK_INT >= 29 && e is android.app.RecoverableSecurityException) "consent" to e.userAction.actionIntent.intentSender
@@ -473,13 +491,15 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                     say("Done. The original was replaced. A backup is kept; restore it from History.", saved = true)
                     history = listOf(HistoryEntry(label, detail)) + history
                     readyBytes = null
+                    sourceFormatBytes = null
+                    if (page == Page.SAVE) page = preparedFrom
                     thumbCache.evictAll()
                     metadataReloadTick++
                     reloadTick++
                     busy = false
                 }
                 code == "consent" && !retried -> {
-                    retryOverwrite.value = { overwriteOriginal(uri, bytes, label, detail, backup, true) }
+                    retryOverwrite.value = { overwriteOriginal(uri, bytes, label, detail, backup, true, verify) }
                     val request = sender ?: runCatching {
                         if (Build.VERSION.SDK_INT >= 30) MediaStore.createWriteRequest(context.contentResolver, listOf(uri)).intentSender else null
                     }.getOrNull()
@@ -492,6 +512,10 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         }
     }
 
+    fun verifyEdits(uri: Uri) {
+        if (expectedEdits.isNotEmpty()) verifyMetadataEdits(context, uri, outExt, expectedEdits)
+    }
+
     fun startOverwrite() {
         val uri = selectedUri
         val bytes = readyBytes
@@ -501,7 +525,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
             try {
                 val backup = withContext(Dispatchers.IO) { backupOriginal(context, uri, fileName) }
                 backups = withContext(Dispatchers.IO) { loadBackups(context) }
-                overwriteOriginal(uri, bytes, fileName, "$lastAction (original overwritten)", backup)
+                overwriteOriginal(uri, bytes, fileName, "$lastAction (original overwritten)", backup, verify = ::verifyEdits)
             } catch (e: Exception) {
                 say("Could not back up the original: ${e.message}")
                 busy = false
@@ -514,19 +538,21 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         val source = selectedUri ?: return
         val stem = outBase
         val ext = outExt
-        val outputMime = BatchFormat.resolve("file.$ext", null)?.mime ?: mimeForExt(ext)
+        val outputMime = if (isImageExt(ext)) mimeForExt(ext) else mime
         if (busy || !validStem(stem)) return
         busy = true
         scope.launch {
             try {
                 val name = withContext(Dispatchers.IO) {
-                    saveCopy(context, tree, bytes, stem, ext, outputMime, SelectedSources(context, listOf(source)), batch::decide)
+                    saveCopy(context, tree, bytes, stem, ext, outputMime, SelectedSources(context, listOf(source)), batch::decide, ::verifyEdits)
                 }
                 if (name == null) say("Skipped. Your processed file is still ready.")
                 else {
                     say("Saved and verified $name.", saved = true)
                     history = listOf(HistoryEntry(name, lastAction)) + history
                     readyBytes = null
+                    sourceFormatBytes = null
+                    page = preparedFrom
                 }
             } catch (e: Exception) {
                 say("Save failed: ${e.localizedMessage}. You can choose another folder or name.")
@@ -558,56 +584,51 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         }
     }
 
-    fun prepareSelectedCopy() {
-        val uri = selectedUri
-        if (uri == null) { status = "Choose a file first." }
-        else if (kind == MetadataEngine.Kind.UNSUPPORTED || kind == MetadataEngine.Kind.OTHER_MEDIA) {
-            status = "Cleaning this format is not supported yet. Your file is unchanged."
-        } else {
-            busy = true; status = "Cleaning locally…"; readyBytes = null
-            scope.launch {
-                runCatching {
-                    withContext(Dispatchers.IO) {
-                        val source = originalUri(context, uri)
-                        if (kind == MetadataEngine.Kind.IMAGE && convert) {
-                            val bitmap = context.contentResolver.openInputStream(source)?.use { BitmapFactory.decodeStream(it) } ?: error("Could not read this image")
-                            val format = when (output) {
-                                "image/png" -> Bitmap.CompressFormat.PNG
-                                "image/webp" -> if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
-                                else -> Bitmap.CompressFormat.JPEG
-                            }
-                            val stream = ByteArrayOutputStream()
-                            val quality = if (format == Bitmap.CompressFormat.PNG) 100 else 96
-                            check(bitmap.compress(format, quality, stream)) { "Image export failed" }
-                            bitmap.recycle()
-                            val ext = when (output) { "image/png" -> "png"; "image/webp" -> "webp"; else -> "jpg" }
-                            Triple(stream.toByteArray(), ext, "The image was converted and re-encoded, so all embedded metadata was dropped. Pixels may change slightly.")
-                        } else {
-                            val r = MetadataEngine.clean(context, source, fileName, mime) ?: error("This format is not supported yet")
-                            val ext = fileName.substringAfterLast('.', BatchFormat.resolve(fileName, mime)?.extension ?: "bin")
-                            val summary = "Removed " + r.removed + " field(s); " + r.remaining + " known field(s) still present. " + r.note
-                            Triple(r.bytes, ext, summary)
-                        }
+    fun prepareMetadata(edit: Boolean) {
+        val uri = selectedUri ?: return
+        if (busy) return
+        val changes = if (edit) changedMetadata(fields.orEmpty(), editValues) else emptyMap()
+        if (edit && (!editAvailable || changes.isEmpty())) return
+        busy = true
+        status = if (edit) "Applying changes…" else "Preparing cleaned copy…"
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val input = originalUri(context, uri)
+                    when {
+                        !edit -> MetadataEngine.clean(context, input, fileName, mime) ?: error("Unsupported format")
+                        kind == MetadataEngine.Kind.IMAGE -> MetadataEngine.editImage(context, input,
+                            changes.mapKeys { MetadataEngine.EDITABLE_IMAGE_TAGS.getValue(it.key) })
+                        else -> MetadataEngine.edit(context, input, fileName, mime, changes)
                     }
-                }.onSuccess { (bytes, ext, note) ->
-                    readyBytes = bytes
-                    outBase = fileName.substringBeforeLast('.', fileName) +
-                        if (kind == MetadataEngine.Kind.PDF) "-clean" else ""
-                    outExt = ext
-                    // Metadata removal shows its own "Copy ready" card below. The
-                    // compression "Save options" review is only for Resize & Compress.
-                    lastAction = "Clean copy saved"
-                    status = "Cleaned copy prepared. Original is untouched. " + note
-                }.onFailure { status = "Could not clean file: ${it.message}" }
-                busy = false
-            }
+                }
+                expectedEdits = changes
+                sourceFormat = metadataExtension(fileName, mime)
+                sourceFormatBytes = result.bytes
+                readyBytes = result.bytes
+                outBase = fileName.substringBeforeLast('.', fileName) + if (edit) "-edited" else "-clean"
+                outExt = sourceFormat
+                lastAction = if (edit) "Edited copy saved" else "Clean copy saved"
+                status = result.note
+                preparedFrom = page
+                page = Page.SAVE
+            } catch (e: Exception) {
+                status = e.localizedMessage ?: "Metadata processing failed."
+            } finally { busy = false }
         }
     }
-
-    LaunchedEffect(prepareCleanCopy) {
-        if (prepareCleanCopy) {
-            prepareCleanCopy = false
-            prepareSelectedCopy()
+    fun selectSaveFormat(ext: String) {
+        val prepared = sourceFormatBytes ?: return
+        if (busy || ext == outExt) return
+        busy = true
+        scope.launch {
+            try {
+                readyBytes = if (ext == sourceFormat) prepared else withContext(Dispatchers.IO) {
+                    convertMetadataCopy(context, prepared, ext, expectedEdits)
+                }
+                outExt = ext
+            } catch (e: Exception) { say(e.localizedMessage ?: "Conversion failed.") }
+            finally { busy = false }
         }
     }
 
@@ -675,7 +696,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                 onRequestAccess = { requestedCategory = page }, onAppPermissions = openAppPermissions,
                                 onOpen = { openMedia(it) },
                                 onSystemPick = {
-                                    picker.launch(
+                                    enter(Page.VIEW, true,
                                         when (page) {
                                             Page.PHOTOS -> arrayOf("image/jpeg", "image/png", "image/webp")
                                             Page.VIDEOS -> arrayOf("video/*")
@@ -698,61 +719,71 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                         media = deviceMedia, loading = libraryLoading,
                                         recent = (fileTools.history + history).sortedByDescending { it.recordedAt },
                                         reloadTick = reloadTick, onCategory = { page = it }, onHistory = { page = Page.HISTORY },
-                                        onInspect = { types -> picker.launch(types) }, onScanned = ::inspectDocument,
-                                        onRemove = { removePicker.launch(it) },
+                                        onInspect = { enter(Page.VIEW) }, onScanned = ::inspectDocument,
+                                        onRemove = { enter(Page.REMOVE) }, onEdit = { enter(Page.EDIT) },
                                         onBrowse = { page = Page.BROWSE },
-                                        onResumeFile = { page = Page.CLEANER }
+                                        onResumeFile = { enter(Page.VIEW) }
                                     )
-                                    Page.BROWSE -> BrowsePage(counts = counts, accessByPage = accessByPage, onCategory = { page = it }, onPick = { picker.launch(arrayOf("*/*")) })
-                                    Page.CLEANER -> CleanerPage(
-                                        fileName = fileName, mime = mime, hasFile = selectedUri != null,
-                                        isImage = kind == MetadataEngine.Kind.IMAGE,
-                                        isPdf = kind == MetadataEngine.Kind.PDF,
-                                        convert = convert, onConvert = { convert = it }, output = output, onOutput = { output = it },
-                                        busy = busy, status = status, ready = readyBytes != null,
-                                        onBatch = { batch.visible = true },
-                                        onTools = { fileTools.open(selectedUri) },
-                                        onChangeFile = { if (!busy) page = Page.BROWSE },
-                                        onClean = ::prepareSelectedCopy,
-                                        extra = {
-                                            MetadataSection(
-                                                uri = selectedUri, fields = fields, inspecting = inspecting, inspectError = inspectError,
-                                                kind = kind, mime = mime,
-                                                viewerBackground = { AuroraBackground({ 0f }, customPhotoBitmap, previewThemes) },
-                                                locationMayBeHidden = !hasLocationAccess,
-                                                edits = editValues, busy = busy, canEdit = editAvailable,
-                                                onLocationAccess = { locationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) },
-                                                onSaveEdits = {
-                                                    val uri = selectedUri
-                                                    if (uri != null) {
-                                                        busy = true; status = "Applying edits locally…"; readyBytes = null
-                                                        scope.launch {
-                                                            runCatching {
-                                                                withContext(Dispatchers.IO) {
-                                                                    if (kind == MetadataEngine.Kind.IMAGE) {
-                                                                        val edits = MetadataEngine.EDITABLE_IMAGE_TAGS.map { (label, tag) -> tag to editValues[label] }.toMap()
-                                                                        MetadataEngine.editImage(context, originalUri(context, uri), edits)
-                                                                    } else {
-                                                                        val edits = MetadataEngine.editableFields(kind).associateWith { editValues[it] ?: "" }
-                                                                        MetadataEngine.edit(context, originalUri(context, uri), fileName, mime, edits)
-                                                                    }
-                                                                }
-                                                            }.onSuccess { r ->
-                                                                readyBytes = r.bytes
-                                                                outBase = fileName.substringBeforeLast('.', fileName) + "-edited"
-                                                                outExt = fileName.substringAfterLast('.', "jpg")
-                                                                if (kind == MetadataEngine.Kind.IMAGE) fileTools.reviewCleaned(uri, r.bytes, outBase, outExt, mime)
-                                                                lastAction = "Edited copy saved"
-                                                                status = "Edited copy prepared. Original is untouched. " + r.note
-                                                            }.onFailure { status = "Could not edit metadata: ${it.message}" }
-                                                            busy = false
+                                    Page.BROWSE -> BrowsePage(counts = counts, accessByPage = accessByPage, onCategory = { page = it }, onPick = { enter(Page.VIEW, true) })
+                                    Page.CLEANER -> {
+                                        PageHeading("Cleaner", "Choose a metadata action for your file.")
+                                        if (selectedUri == null) Text("No file selected", color = Muted) else Text(fileName)
+                                        listOf(Page.VIEW, Page.REMOVE, Page.EDIT).forEach { target ->
+                                            AuroraOutlinedButton(onClick = { enter(target) }) { Text(target.label) }
+                                        }
+                                        AuroraOutlinedButton(onClick = { batch.visible = true }) { Text("Batch clean files") }
+                                        AuroraOutlinedButton(onClick = { fileTools.open(selectedUri) }) { Text("Resize, compress or convert") }
+                                    }
+                                    Page.VIEW, Page.EDIT, Page.REMOVE, Page.SAVE -> key(page, selectedUri) {
+                                        val uri = selectedUri ?: return@key
+                                        AuroraTextButton(enabled = !busy, onClick = {
+                                            page = when (page) {
+                                                Page.SAVE -> preparedFrom
+                                                Page.REMOVE -> removeFrom
+                                                else -> originPage
+                                            }
+                                        }) { Text("Back") }
+                                        Text(page.label, style = MaterialTheme.typography.headlineMedium, color = TextMain)
+                                        MetadataFileInfo(uri, fileName, mime)
+                                        if (page != Page.SAVE) AuroraTextButton(enabled = !busy, onClick = {
+                                            pendingPage = page
+                                            picker.launch(arrayOf("*/*"))
+                                        }) { Text("Change file") }
+                                        val supported = kind !in setOf(MetadataEngine.Kind.OTHER_MEDIA, MetadataEngine.Kind.UNSUPPORTED)
+                                        if (inspecting && page != Page.SAVE) AuroraLoadingLabel("Reading metadata…")
+                                        inspectError?.let { Text(it, color = Warn) }
+                                        when (page) {
+                                            Page.VIEW -> {
+                                                MetadataGroups(fields.orEmpty(), kind)
+                                                if (kind == MetadataEngine.Kind.IMAGE) {
+                                                    if (!hasLocationAccess) AuroraTextButton(onClick = { locationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) }) { Text("Allow location metadata") }
+                                                    AdvancedMetadataEntry(uri, enabled = !busy, background = { AuroraBackground({ 0f }, customPhotoBitmap, previewThemes) })
+                                                }
+                                                AuroraGlassButton("Remove Metadata", Icons.Default.CleaningServices, { enter(Page.REMOVE) }, enabled = supported)
+                                            }
+                                            Page.REMOVE -> {
+                                                MetadataRemovalSummary(kind, fields.orEmpty())
+                                                Text(status, color = Muted)
+                                                AuroraGlassButton("Remove Metadata", Icons.Default.CleaningServices, { prepareMetadata(false) },
+                                                    enabled = supported && !busy && !inspecting && inspectError == null)
+                                            }
+                                            Page.EDIT -> {
+                                                MetadataEditor(kind, editAvailable, fields, editValues, busy)
+                                                Text(status, color = Muted)
+                                                AuroraGlassButton("Save Changes", Icons.Default.Save, { prepareMetadata(true) },
+                                                    enabled = editAvailable && !busy && !inspecting && changedMetadata(fields.orEmpty(), editValues).isNotEmpty())
+                                            }
+                                            Page.SAVE -> {
+                                                Text(status, color = Muted)
+                                                if (isImageExt(sourceFormat)) {
+                                                    Text("Output format · conversion re-encodes pixels and drops other metadata. Edited fields are reapplied.", color = Muted)
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        listOf(sourceFormat, "jpg", "png", "webp").distinctBy { it.replace("jpeg", "jpg") }.forEach { ext ->
+                                                            FilterChip(selected = ext == outExt, enabled = !busy, onClick = { selectSaveFormat(ext) }, label = { Text(ext.uppercase()) })
                                                         }
                                                     }
                                                 }
-                                            )
-                                        },
-                                        result = {
-                                            val origExt = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT).replace("jpeg", "jpg")
+                                            val origExt = sourceFormat.replace("jpeg", "jpg")
                                             ResultCard(
                                                 outBase = outBase, onOutBase = { outBase = it }, outExt = outExt,
                                                 canOverwrite = selectedUri != null && outExt.lowercase(Locale.ROOT).replace("jpeg", "jpg") == origExt,
@@ -760,8 +791,11 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                                 onGallery = if (isImageExt(outExt) && Build.VERSION.SDK_INT >= 29) ({ saveSingleCopy(null) }) else null,
                                                 onOverwrite = { confirmOverwrite = true }
                                             )
+
+                                            }
+                                            else -> Unit
                                         }
-                                    )
+                                    }
                                     Page.HISTORY -> HistoryPage(fileTools.history + history, backups, busy = busy, onRestore = { restoreBackup(it) }, onDeleteBackup = { deleteBackup(it) })
                                     Page.SETTINGS -> SettingsPage(
                                         allFiles = allFiles, themeName = AppearanceState.current.let { if (it.theme == CUSTOM_THEME) "Custom colour" else it.theme },
@@ -826,7 +860,7 @@ private fun Header(home: Boolean) {
 private fun HomePage(
     currentName: String?, media: List<DeviceMedia>, loading: Boolean, recent: List<HistoryEntry>,
     reloadTick: Int, onCategory: (Page) -> Unit, onHistory: () -> Unit, onBatch: () -> Unit,
-    onResize: () -> Unit, onInspect: (Array<String>) -> Unit, onRemove: (Array<String>) -> Unit, onScanned: (Uri) -> Unit,
+    onResize: () -> Unit, onInspect: () -> Unit, onRemove: () -> Unit, onEdit: () -> Unit, onScanned: (Uri) -> Unit,
     onBrowse: () -> Unit, onResumeFile: () -> Unit
 ) {
     val folders = remember(media) { media.mapNotNull { it.folder }.distinct().size }
@@ -847,13 +881,12 @@ private fun HomePage(
             }
         }
         HomeHeading("Metadata Tools")
-        val supported = remember { (BatchFormat.entries.map { it.mime } + listOf("application/pdf", "video/mp4")).toTypedArray() }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            HomeTile("View Metadata", Icons.Default.Search) { onInspect(arrayOf("*/*")) }
-            HomeTile("Remove Metadata", Icons.Default.CleaningServices) { onRemove(supported) }
+            HomeTile("View Metadata", Icons.Default.Search) { onInspect() }
+            HomeTile("Remove Metadata", Icons.Default.CleaningServices) { onRemove() }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            HomeTile("Edit Metadata", Icons.Default.Edit) { onInspect(supported) }
+            HomeTile("Edit Metadata", Icons.Default.Edit) { onEdit() }
             HomeTile("Compress Files", Icons.Default.AspectRatio, onResize)
         }
         currentName?.let {
@@ -862,15 +895,27 @@ private fun HomePage(
                 Text(it, color = TextMain, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        AuroraGlassCard {
-            HomeHeading("File Categories")
-            val counts = remember(media) { media.groupingBy { it.category }.eachCount() }
-            listOf(Page.PHOTOS to "Images", Page.VIDEOS to "Videos", Page.AUDIO to "Audio", Page.PDFS to "PDF", Page.DOCS to "Documents").forEach { (page, label) ->
-                Row(Modifier.fillMaxWidth().clickable { onCategory(page) }.heightIn(min = 48.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(label, Modifier.weight(1f), color = TextMain)
-                    Text(if (loading) "…" else (counts[categoryKey(page)] ?: 0).toString(), color = Muted)
-                    Icon(Icons.Default.ChevronRight, null, tint = Muted)
+        HomeHeading("File Categories")
+        val counts = remember(media) { media.groupingBy { it.category }.eachCount() }
+        val categories = listOf(
+            Triple(Page.PHOTOS, "Images", Icons.Default.Image), Triple(Page.VIDEOS, "Videos", Icons.Default.VideoLibrary),
+            Triple(Page.AUDIO, "Audio", Icons.Default.MusicNote), Triple(Page.PDFS, "PDF", Icons.Default.PictureAsPdf),
+            Triple(Page.DOCS, "Documents", Icons.Default.Description))
+        categories.chunked(2).forEach { pair ->
+            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                pair.forEach { (target, label, icon) ->
+                    AuroraGlassCard(Modifier.weight(1f).fillMaxHeight(), onClick = { onCategory(target) }) {
+                        AuroraIconContainer(icon)
+                        Text(label, style = MaterialTheme.typography.titleMedium, color = TextMain)
+                        Text(when (target) {
+                            Page.PHOTOS -> "JPEG · PNG · WebP"
+                            Page.VIDEOS -> "MP4 tags · video details"
+                            Page.AUDIO -> "MP3 tags · audio details"
+                            Page.PDFS -> "Document Info · XMP"
+                            else -> "DOCX · XLSX · PPTX"
+                        }, style = MaterialTheme.typography.bodySmall, color = Muted)
+                        Text(if (loading) "Loading…" else "${counts[categoryKey(target)] ?: 0} accessible", color = AccentSoft)
+                    }
                 }
             }
         }
@@ -1056,133 +1101,6 @@ private fun LibraryPage(
     }
 }
 
-// ---------- Cleaner ----------
-
-@Composable
-private fun MetadataSection(
-    uri: Uri?, fields: List<MetaField>?, inspecting: Boolean, inspectError: String?,
-    kind: MetadataEngine.Kind, mime: String, locationMayBeHidden: Boolean, viewerBackground: @Composable () -> Unit,
-    edits: MutableMap<String, String>, busy: Boolean, canEdit: Boolean, onLocationAccess: () -> Unit, onSaveEdits: () -> Unit
-) {
-    if (uri == null) return
-    if (kind == MetadataEngine.Kind.IMAGE || mime.startsWith("video/")) {
-        Thumb(uri, 720, Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(16.dp)), Icons.Default.Image)
-    }
-    AuroraGlassCard {
-        Text("Metadata in this file", color = TextMain, style = MaterialTheme.typography.titleMedium)
-        when {
-            inspecting -> AuroraLoadingLabel("Reading metadata…")
-            inspectError != null -> Text(inspectError, color = Muted, style = MaterialTheme.typography.bodySmall)
-            kind == MetadataEngine.Kind.UNSUPPORTED -> Text("Viewing metadata is not supported for this format yet.", color = Muted, style = MaterialTheme.typography.bodySmall)
-            fields == null -> Text("No metadata loaded.", color = Muted, style = MaterialTheme.typography.bodySmall)
-            fields.isEmpty() -> Text("No metadata found in the fields MetaVault can read.", color = Muted, style = MaterialTheme.typography.bodySmall)
-            else -> fields.forEachIndexed { index, f ->
-                if (index > 0) HorizontalDivider(color = Line)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(f.key, color = Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(0.4f))
-                    Text(f.value, color = TextMain, style = TechnicalLabel, modifier = Modifier.weight(0.6f))
-                }
-            }
-        }
-        if (kind == MetadataEngine.Kind.PDF) {
-            Text("PDF cleaning removes document Info fields and catalog XMP only. Embedded files, page metadata and hidden document content may remain.",
-                color = Muted, style = MaterialTheme.typography.bodySmall)
-        }
-        if (kind == MetadataEngine.Kind.IMAGE && locationMayBeHidden) {
-            Text("Android may hide GPS location here. Optional location-metadata access reads location already stored in this photo; it does not track your device.", color = Warn, style = MaterialTheme.typography.bodySmall)
-            AuroraTextButton(onClick = onLocationAccess, enabled = !busy && !inspecting) { Text("Allow location metadata") }
-        }
-        if (kind == MetadataEngine.Kind.IMAGE) AdvancedMetadataEntry(uri, enabled = !busy, background = viewerBackground)
-    }
-    if (kind == MetadataEngine.Kind.MP3 && !canEdit && !inspecting && inspectError == null) {
-        Text("This MP3 uses tags that cannot be safely edited. You can still view metadata or remove supported ID3 tags.", color = Muted, style = MaterialTheme.typography.bodySmall)
-    }
-    if (canEdit && (kind == MetadataEngine.Kind.IMAGE || MetadataEngine.editableFields(kind).isNotEmpty()) && fields != null && inspectError == null) {
-        AuroraGlassCard {
-            Text(if (kind == MetadataEngine.Kind.IMAGE) "Edit image metadata" else "Edit supported metadata", color = TextMain, style = MaterialTheme.typography.titleMedium)
-            val labels = if (kind == MetadataEngine.Kind.IMAGE) MetadataEngine.EDITABLE_IMAGE_TAGS.keys.toList() else MetadataEngine.editableFields(kind)
-            labels.forEach { label ->
-                OutlinedTextField(
-                    value = edits[label] ?: "", onValueChange = { edits[label] = it },
-                    label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth()
-                )
-            }
-            val editHint = when (kind) {
-                MetadataEngine.Kind.IMAGE -> "Date format: 2026:11:11 14:30:00. Empty values remove those image tags."
-                MetadataEngine.Kind.MP3 -> "Only standard ID3 text fields are edited. Other audio frames and tags are preserved."
-                MetadataEngine.Kind.PDF -> "Changes standard PDF document Info fields only. Existing XMP may still hold older values."
-                MetadataEngine.Kind.MP4 -> "Edits MP4 container tags with stream-copy remuxing; stream-level metadata may remain."
-                MetadataEngine.Kind.OFFICE -> "Changes Office core properties only. Document content and other properties are preserved."
-                else -> "Only supported metadata fields can be changed."
-            }
-            Text(editHint + " Output is saved as a separate copy.", color = Muted, style = MaterialTheme.typography.bodySmall)
-            AuroraGlassButton(if (busy) "Working…" else "Apply edits to a copy", Icons.Default.Edit, onSaveEdits,
-                primary = false, enabled = !busy)
-        }
-    }
-}
-
-@Composable
-private fun CleanerPage(
-    fileName: String, mime: String, hasFile: Boolean, isImage: Boolean, isPdf: Boolean,
-    convert: Boolean, onConvert: (Boolean) -> Unit, output: String, onOutput: (String) -> Unit,
-    busy: Boolean, status: String, ready: Boolean,
-    onChangeFile: () -> Unit, onClean: () -> Unit, onBatch: () -> Unit, onTools: () -> Unit,
-    extra: @Composable () -> Unit,
-    result: @Composable () -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        PageHeading("Cleaner", "Review what is inside a file, then save a clean copy.")
-        AuroraOutlinedButton(onClick = onBatch, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text("Batch clean files")
-        }
-        AuroraOutlinedButton(onClick = onTools, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Resize, compress or convert") }
-        if (!hasFile) {
-            AuroraGlassCard {
-                Icon(Icons.Default.AutoAwesome, null, tint = AccentSoft, modifier = Modifier.size(30.dp))
-                Text("No file selected", color = TextMain, style = MaterialTheme.typography.titleMedium)
-                Text("Pick a photo, PDF, MP3 or Office document from Browse to get started.", color = Muted, style = MaterialTheme.typography.bodySmall)
-                AuroraGlassButton("Choose a file", Icons.Default.FolderOpen, onChangeFile)
-            }
-            return@Column
-        }
-        AuroraGlassCard {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.InsertDriveFile, null, tint = AccentSoft, modifier = Modifier.size(30.dp))
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(fileName, color = TextMain, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(mime, color = Muted, style = MaterialTheme.typography.bodySmall)
-                }
-                AuroraTextButton(onClick = onChangeFile, enabled = !busy) { Text("Change") }
-            }
-        }
-        extra()
-        if (isImage) {
-            AuroraGlassCard {
-                SettingRow("Convert to another format", "Re-encodes the image, so pixels may change slightly", convert, onConvert)
-                if (convert) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("JPG" to "image/jpeg", "PNG" to "image/png", "WEBP" to "image/webp").forEach { (label, value) ->
-                            FilterChip(
-                                selected = output == value, onClick = { onOutput(value) }, label = { Text(label) },
-                                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = AccentTint, selectedLabelColor = TextMain)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        AuroraGlassButton(if (busy) "Working…" else if (isPdf) "Remove PDF metadata" else "Remove metadata",
-            Icons.Default.AutoAwesome, onClean,
-            enabled = !busy, loading = busy)
-        if (LocalMotionEnabled.current) {
-            AnimatedVisibility(ready, enter = fadeIn(tween(240)), exit = fadeOut(tween(120))) { result() }
-        } else if (ready) result()
-        Text(status, color = if (ready) Clean else Muted, style = MaterialTheme.typography.bodySmall)
-    }
-}
-
 @Composable
 private fun ResultCard(
     outBase: String, onOutBase: (String) -> Unit, outExt: String, canOverwrite: Boolean,
@@ -1319,6 +1237,7 @@ private fun StableGlassBottomBar(page: Page, enabled: Boolean, onPageSelected: (
     val view = androidx.compose.ui.platform.LocalView.current
     val shape = AuroraLayout.pill
     val activeTab = when (page) {
+        Page.VIEW, Page.REMOVE, Page.EDIT, Page.SAVE -> Page.CLEANER
         Page.PHOTOS, Page.VIDEOS, Page.AUDIO, Page.PDFS, Page.DOCS -> Page.BROWSE
         Page.ABOUT, Page.APPEARANCE -> Page.SETTINGS
         else -> page

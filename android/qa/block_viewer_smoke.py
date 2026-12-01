@@ -1,6 +1,7 @@
 """Exercise the block viewer, SAF export and original-file preservation on API 29."""
 import hashlib
 import struct
+import subprocess
 import sys
 import tempfile
 import time
@@ -16,9 +17,14 @@ def png_chunk(kind, data):
 
 
 def select(*labels, tap=False, scroll=False, document_name=False):
+    seen = []
     for _ in range(14 if scroll else 5):
-        shell("uiautomator", "dump", "/sdcard/block-viewer-window.xml")
-        root = ElementTree.fromstring(shell("cat", "/sdcard/block-viewer-window.xml"))
+        try:
+            shell("uiautomator", "dump", "/sdcard/block-viewer-window.xml")
+            root = ElementTree.fromstring(shell("cat", "/sdcard/block-viewer-window.xml"))
+        except (subprocess.CalledProcessError, ElementTree.ParseError):
+            time.sleep(.4)
+            continue
         seen = []
         for node in root.iter("node"):
             text = (node.get("text", "") + "\n" + node.get("content-desc", "")).strip()
