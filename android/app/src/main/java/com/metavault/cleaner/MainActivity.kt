@@ -734,8 +734,8 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                         AuroraOutlinedButton(onClick = { batch.visible = true }) { Text("Batch clean files") }
                                         AuroraOutlinedButton(onClick = { fileTools.open(selectedUri) }) { Text("Resize, compress or convert") }
                                     }
-                                    Page.VIEW, Page.EDIT, Page.REMOVE, Page.SAVE -> key(page, selectedUri) {
-                                        val uri = selectedUri ?: return@key
+                                    Page.VIEW, Page.EDIT, Page.REMOVE, Page.SAVE -> if (selectedUri != null) key(page, selectedUri) {
+                                        val uri = selectedUri!!
                                         AuroraTextButton(enabled = !busy, onClick = {
                                             page = when (page) {
                                                 Page.SAVE -> preparedFrom
