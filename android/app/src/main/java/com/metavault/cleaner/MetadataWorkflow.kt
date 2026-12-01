@@ -26,6 +26,10 @@ internal fun changedMetadata(original: List<MetaField>, values: Map<String, Stri
     return values.filter { (key, value) -> value != before[key].orEmpty() }
 }
 
+/** Fields the Edit page can only show: everything when editing is unavailable, otherwise those without an editor. */
+internal fun readOnlyMetadata(fields: List<MetaField>, editableKeys: Set<String>, editable: Boolean): List<MetaField> =
+    if (editable) fields.filter { it.key !in editableKeys } else fields
+
 internal fun verifyMetadataEdits(context: Context, uri: Uri, ext: String, expected: Map<String, String>) {
     val saved = if (ext == "mp3") Mp3Metadata.inspect(MetadataEngine.load(context, uri))
         else MetadataEngine.inspect(context, uri, "saved.$ext", "")
@@ -113,15 +117,31 @@ internal fun MetadataRemovalSummary(kind: MetadataEngine.Kind, fields: List<Meta
 @Composable
 internal fun MetadataEditor(kind: MetadataEngine.Kind, editable: Boolean, fields: List<MetaField>?, values: MutableMap<String,String>, busy: Boolean) {
     if (fields == null) return
+    val labels: Set<String> = if (kind == MetadataEngine.Kind.IMAGE) MetadataEngine.EDITABLE_IMAGE_TAGS.keys else MetadataEngine.editableFields(kind).toSet()
     if (!editable) {
         Text("Editing is unavailable for this file.", color = Muted)
-        return
+    } else {
+        AuroraGlassCard {
+            labels.forEach { label ->
+                OutlinedTextField(value = values[label].orEmpty(), onValueChange = { values[label] = it },
+                    label = { Text(label) }, enabled = !busy, singleLine = true, modifier = Modifier.fillMaxWidth())
+            }
+        }
     }
-    val labels = if (kind == MetadataEngine.Kind.IMAGE) MetadataEngine.EDITABLE_IMAGE_TAGS.keys else MetadataEngine.editableFields(kind)
+    ReadOnlyMetadata(readOnlyMetadata(fields, labels, editable))
+}
+
+@Composable
+private fun ReadOnlyMetadata(fields: List<MetaField>) {
+    if (fields.isEmpty()) return
+    var expanded by rememberSaveable { mutableStateOf(false) }
     AuroraGlassCard {
-        labels.forEach { label ->
-            OutlinedTextField(value = values[label].orEmpty(), onValueChange = { values[label] = it },
-                label = { Text(label) }, enabled = !busy, singleLine = true, modifier = Modifier.fillMaxWidth())
+        Text("Read-only metadata (${fields.size})", style = MaterialTheme.typography.titleMedium)
+        Text("Shown for reference only. MetaVault cannot edit these fields.", color = Muted, style = MaterialTheme.typography.bodySmall)
+        AuroraTextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Show less" else "Show more") }
+        if (expanded) fields.forEach {
+            Text(it.key, style = MaterialTheme.typography.labelMedium, color = Muted)
+            Text(it.value, style = TechnicalLabel)
         }
     }
 }
