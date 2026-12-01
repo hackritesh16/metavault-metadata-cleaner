@@ -376,14 +376,16 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         libraryLoading = false
     }
 
-    LaunchedEffect(selectedUri, hasLocationAccess, batch.refresh, fileTools.refresh, metadataReloadTick) {
+    // Keep the last inspection when navigating to Advanced Save and back.
+    // Batch/history refreshes must not restart a potentially expensive metadata read.
+    LaunchedEffect(selectedUri, fileName, mime, hasLocationAccess, metadataReloadTick) {
         val uri = selectedUri
+        inspecting = uri != null
         fields = null
         inspectError = null
         editValues.clear()
         editAvailable = false
         if (uri != null) {
-            inspecting = true
             runCatching { withContext(Dispatchers.IO) {
                 val source = originalUri(context, uri)
                 MetadataEngine.inspect(context, source, fileName, mime) to
@@ -789,7 +791,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                         inspectError?.let { Text(it, color = Warn) }
                                         when (page) {
                                             Page.VIEW -> {
-                                                MetadataGroups(fields.orEmpty(), kind)
+                                                if (!inspecting && inspectError == null) MetadataGroups(fields.orEmpty(), kind)
                                                 if (kind == MetadataEngine.Kind.IMAGE) {
                                                     if (!hasLocationAccess) AuroraTextButton(onClick = { locationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) }) { Text("Allow location metadata") }
                                                     AdvancedMetadataEntry(uri, enabled = !busy, background = { AuroraBackground({ 0f }, customPhotoBitmap, previewThemes) })
