@@ -12,6 +12,21 @@ on:
       - "android/**"
       - ".github/workflows/android.yml"
   workflow_dispatch:
+    inputs:
+      motion_smoke:
+        description: Run the constrained Android emulator motion check
+        type: boolean
+        default: false
+
+      transform_tests:
+        description: Verify file conversions on Android
+        type: boolean
+        default: false
+
+      viewer_smoke:
+        description: Test advanced block viewing and export on Android
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -39,14 +54,149 @@ jobs:
       - name: Build APK
         run: gradle -p android assembleDebug
 
-      - name: Upload debug APK
+      - name: Upload arm64-v8a APK
         uses: actions/upload-artifact@v4
         with:
-          name: MetaVault-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: MetaVault-debug-arm64-v8a
+          path: android/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload armeabi-v7a APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MetaVault-debug-armeabi-v7a
+          path: android/app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload x86_64 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MetaVault-debug-x86_64
+          path: android/app/build/outputs/apk/debug/app-x86_64-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload x86 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MetaVault-debug-x86
+          path: android/app/build/outputs/apk/debug/app-x86-debug.apk
           if-no-files-found: error
           retention-days: 14
 
       # Runs after the APK is uploaded, so a failing test turns the run red without hiding the APK.
       - name: Run unit tests
         run: gradle -p android testDebugUnitTest
+
+      # Compile the real PDF and MP4 metadata round-trip tests before emulator execution.
+      - name: Compile metadata device tests
+        if: github.ref == 'refs/heads/feature/pdf-metadata-view-clean' || github.ref == 'refs/heads/feature/metavault-metadata-phase1-audio'
+        run: gradle -p android assembleDebugAndroidTest
+
+      - name: Upload metadata device test APK
+        if: github.ref == 'refs/heads/feature/metavault-metadata-phase1-audio'
+        uses: actions/upload-artifact@v4
+        with:
+          name: metavault-metadata-tests
+          path: android/app/build/outputs/apk/androidTest/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Build file conversion instrumentation tests
+        if: inputs.transform_tests
+        run: gradle -p android assembleDebugAndroidTest
+      - uses: actions/upload-artifact@v4
+        if: inputs.transform_tests
+        with:
+          name: file-tools-tests
+          path: android/app/build/outputs/apk/androidTest/debug/*.apk
+
+  motion-smoke:
+    name: Android emulator test (API ${{ matrix.api }}, two cores)
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ${{ fromJSON(inputs.transform_tests && '[29,34]' || '[29]') }}
+    if: github.event_name == 'workflow_dispatch' && (inputs.motion_smoke || inputs.viewer_smoke || inputs.transform_tests)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: MetaVault-debug-x86_64
+          path: apk
+      - uses: actions/download-artifact@v4
+        if: inputs.transform_tests
+        with:
+          name: file-tools-tests
+          path: test-apk
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b # v2.35.0
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: ${{ matrix.api == 34 && 'google_apis' || 'default' }}
+          cores: 2
+          ram-size: 1536M
+          disable-animations: false
+          script: |
+            if [ "${{ inputs.transform_tests }}" = "true" ]; then bash android/qa/transform_tests.sh ${{ matrix.api }}; fi
+            if [ "${{ matrix.api }}" = 29 ] && [ "${{ inputs.motion_smoke }}" = "true" ]; then python3 android/qa/motion_smoke.py apk/app-x86_64-debug.apk; fi
+            if [ "${{ matrix.api }}" = 29 ] && [ "${{ inputs.viewer_smoke }}" = "true" ]; then python3 android/qa/block_viewer_smoke.py apk/app-x86_64-debug.apk; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: motion-frame-stats
+          path: motion-report/
+          if-no-files-found: ignore
+
+  metadata-device:
+    name: Metadata round-trip (Android API 29)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/metavault-metadata-phase1-audio'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: MetaVault-debug-x86_64
+          path: metadata-apk
+      - uses: actions/download-artifact@v4
+        with:
+          name: metavault-metadata-tests
+          path: metadata-tests
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b
+        with:
+          api-level: 29
+          arch: x86_64
+          target: default
+          cores: 2
+          ram-size: 1536M
+          script: |
+            mkdir -p metadata-report
+            adb install metadata-apk/app-x86_64-debug.apk
+            adb install metadata-tests/app-debug-androidTest.apk
+            adb shell am instrument -w -r -e class com.metavault.cleaner.PdfMetadataInstrumentedTest,com.metavault.cleaner.Mp4MetadataInstrumentedTest,com.metavault.cleaner.BrowserFilesTest,com.metavault.cleaner.AudioConversionTest com.metavault.cleaner.test/androidx.test.runner.AndroidJUnitRunner | tee metadata-report/roundtrip.txt
+            grep -E 'OK \([0-9]+ tests?\)' metadata-report/roundtrip.txt
+            ! grep -E 'FAILURES|INSTRUMENTATION_FAILED' metadata-report/roundtrip.txt
+            python3 android/qa/cleaner_smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: metadata-roundtrip-report
+          path: metadata-report/
+          if-no-files-found: ignore

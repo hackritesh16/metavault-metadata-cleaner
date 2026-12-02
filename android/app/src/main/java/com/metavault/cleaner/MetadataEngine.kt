@@ -7,13 +7,13 @@ import androidx.exifinterface.media.ExifInterface
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
-/** [sensitive] marks details that reveal where a file came from (location, IP-like text, owner). */
-data class MetaField(val key: String, val value: String, val sensitive: Boolean = false)
+data class MetaField(val key: String, val value: String)
 
 /** [removed] = fields actually removed, [remaining] = known fields still present after cleaning (re-checked). */
 class CleanResult(val bytes: ByteArray, val removed: Int, val remaining: Int, val note: String)
@@ -26,13 +26,14 @@ class CleanResult(val bytes: ByteArray, val removed: Int, val remaining: Int, va
  *  - WEBP: EXIF, XMP and C2PA chunks (C2PA details are listed).
  * Other formats: MP3 (ID3v2/ID3v1), DOCX/XLSX/PPTX (docProps).
  * View-only: other audio/video via MediaMetadataRetriever.
- * Not implemented: PDF, video/audio cleaning other than MP3, invisible pixel watermarks (not metadata).
+ * PDF: inspect/clean document Info and catalog XMP (not page objects or attachments).
+ * Not implemented: video/audio cleaning other than MP3, invisible pixel watermarks (not metadata).
  */
 object MetadataEngine {
     const val MAX_BYTES = 64L * 1024 * 1024
     private const val MAX_UNZIPPED = 512L * 1024 * 1024
 
-    enum class Kind { IMAGE, MP3, OFFICE, OTHER_MEDIA, UNSUPPORTED }
+    enum class Kind { IMAGE, MP3, OFFICE, PDF, MP4, OTHER_MEDIA, UNSUPPORTED }
 
     fun kindOf(name: String, mime: String): Kind {
         val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
@@ -40,6 +41,8 @@ object MetadataEngine {
             mime in setOf("image/jpeg", "image/png", "image/webp") || ext in setOf("jpg", "jpeg", "png", "webp") -> Kind.IMAGE
             mime == "audio/mpeg" || ext == "mp3" -> Kind.MP3
             ext in setOf("docx", "xlsx", "pptx") -> Kind.OFFICE
+            mime == "application/pdf" || ext == "pdf" -> Kind.PDF
+            mime == "video/mp4" || ext == "mp4" -> Kind.MP4
             mime.startsWith("audio/") || mime.startsWith("video/") -> Kind.OTHER_MEDIA
             else -> Kind.UNSUPPORTED
         }
@@ -152,7 +155,7 @@ object MetadataEngine {
             DISPLAY_TAGS.forEach { (label, tag) ->
                 exif.getAttribute(tag)?.takeIf { it.isNotBlank() }?.let { out += MetaField(label, it) }
             }
-            exif.latLong?.let { out += MetaField("Location (GPS)", SensitiveScan.formatLocation(it[0], it[1])) }
+            exif.latLong?.let { out += MetaField("GPS position", String.format(Locale.US, "%.6f, %.6f", it[0], it[1])) }
             // Everything else ExifInterface can read, so the list matches what online EXIF viewers show.
             ALL_EXIF.forEach { (label, tag) ->
                 if (tag in DISPLAY_TAG_SET) return@forEach
@@ -212,8 +215,11 @@ object MetadataEngine {
         return CleanResult(after, removed, left, imageNote(base, trailing))
     }
 
+    internal fun jpegOrientation(bytes: ByteArray): Int =
+        readExif(bytes)?.getAttributeInt(ExifInterface.TAG_ORIENTATION, 1) ?: 1
+
     private fun cleanJpeg(context: Context, bytes: ByteArray): CleanResult {
-        val orientation = readExif(bytes)?.getAttributeInt(ExifInterface.TAG_ORIENTATION, 1) ?: 1
+        val orientation = jpegOrientation(bytes)
         val s = try {
             JpegSegmentStripper.strip(bytes, orientation)
         } catch (e: IllegalArgumentException) {
@@ -269,26 +275,7 @@ object MetadataEngine {
         }
 
     // ---------- MP3 ----------
-    internal fun cleanMp3(bytes: ByteArray): CleanResult {
-        var start = 0
-        var end = bytes.size
-        var removed = 0
-        if (end >= 10 && bytes[0] == 'I'.code.toByte() && bytes[1] == 'D'.code.toByte() && bytes[2] == '3'.code.toByte()) {
-            val size = ((bytes[6].toInt() and 0x7F) shl 21) or ((bytes[7].toInt() and 0x7F) shl 14) or
-                ((bytes[8].toInt() and 0x7F) shl 7) or (bytes[9].toInt() and 0x7F)
-            val footer = if ((bytes[5].toInt() and 0x10) != 0) 10 else 0
-            val total = 10 + size + footer
-            if (total in 10..end) { start = total; removed++ }
-        }
-        if (end - start >= 128 && bytes[end - 128] == 'T'.code.toByte() &&
-            bytes[end - 127] == 'A'.code.toByte() && bytes[end - 126] == 'G'.code.toByte()) {
-            end -= 128; removed++
-        }
-        return CleanResult(
-            bytes.copyOfRange(start, end), removed, 0,
-            "Removed ID3 tags (title, artist, album, cover art). Audio frames are untouched. APE tags are not covered yet."
-        )
-    }
+    internal fun cleanMp3(bytes: ByteArray): CleanResult = Mp3Metadata.clean(bytes)
 
     // ---------- Office (docx/xlsx/pptx) ----------
     private val CORE_TAGS = listOf("dc:creator", "cp:lastModifiedBy", "dc:title", "dc:subject", "cp:keywords", "dc:description", "cp:category")
@@ -306,13 +293,14 @@ object MetadataEngine {
      * extra data and comment — omitting these can corrupt ZIP-based formats like DOCX.
      */
     private fun forEachZipEntry(bytes: ByteArray, block: (ZipEntry, ByteArray) -> Unit) {
+        require(bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte() &&
+            bytes[2] == 3.toByte() && bytes[3] == 4.toByte()) { "Not a supported Office ZIP archive" }
         var total = 0L
         ZipInputStream(ByteArrayInputStream(bytes)).use { zin ->
             var e = zin.nextEntry
             while (e != null) {
-                val data = zin.readBytes()
+                val data = readBounded(zin, minOf(MAX_BYTES, MAX_UNZIPPED - total))
                 total += data.size
-                check(total <= MAX_UNZIPPED) { "Archive is too large to process safely" }
                 block(e, data)
                 e = zin.nextEntry
             }
@@ -330,7 +318,17 @@ object MetadataEngine {
             val xml = String(data, Charsets.UTF_8)
             tags.forEach { tag ->
                 tagRegex(tag).find(xml)?.groupValues?.get(2)?.takeIf { it.isNotBlank() }
-                    ?.let { out += MetaField(tag.substringAfter(':'), unescape(it)) }
+                    ?.let {
+                        val label = when (tag) {
+                            "dc:creator" -> "Author"
+                            "dc:title" -> "Title"
+                            "dc:subject" -> "Subject"
+                            "cp:keywords" -> "Keywords"
+                            "dc:description" -> "Description"
+                            else -> tag.substringAfter(':')
+                        }
+                        out += MetaField(label, unescape(it))
+                    }
             }
         }
         return out
@@ -341,6 +339,9 @@ object MetadataEngine {
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zout ->
             forEachZipEntry(bytes) { srcEntry, data ->
+                require(!srcEntry.name.startsWith("_xmlsignatures/", ignoreCase = true)) {
+                    "Signed Office documents cannot be safely cleaned because signatures would be invalidated"
+                }
                 val tags = when (srcEntry.name) { CORE -> CORE_TAGS; APP -> APP_TAGS; else -> emptyList() }
                 var payload = data
                 if (tags.isNotEmpty()) {
@@ -377,6 +378,26 @@ object MetadataEngine {
         )
     }
 
+    /** Check only the properties the Office cleaner supports, on the prepared copy. */
+    internal fun verifyOfficeCopy(bytes: ByteArray, documentPart: String) {
+        var hasContentTypes = false
+        var hasDocument = false
+        forEachZipEntry(bytes) { entry, data ->
+            when (entry.name) {
+                "[Content_Types].xml" -> hasContentTypes = data.isNotEmpty()
+                documentPart -> hasDocument = data.isNotEmpty()
+                CORE, APP -> {
+                    val xml = String(data, Charsets.UTF_8)
+                    val tags = if (entry.name == CORE) CORE_TAGS else APP_TAGS
+                    check(tags.none { tag -> tagRegex(tag).findAll(xml).any { it.groupValues[2].isNotBlank() } }) {
+                        "A supported Office property remains"
+                    }
+                }
+            }
+        }
+        require(hasContentTypes && hasDocument) { "File does not match the selected Office format" }
+    }
+
     // ---------- Other audio/video (view only) ----------
     private fun inspectMedia(context: Context, uri: Uri): List<MetaField> {
         val r = MediaMetadataRetriever()
@@ -395,7 +416,12 @@ object MetadataEngine {
                 "Date" to MediaMetadataRetriever.METADATA_KEY_DATE,
                 "Location" to MediaMetadataRetriever.METADATA_KEY_LOCATION,
                 "Duration (ms)" to MediaMetadataRetriever.METADATA_KEY_DURATION,
-                "Bitrate" to MediaMetadataRetriever.METADATA_KEY_BITRATE
+                "Bitrate" to MediaMetadataRetriever.METADATA_KEY_BITRATE,
+                "Video width" to MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH,
+                "Video height" to MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT,
+                "Video rotation" to MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION,
+                "MIME type" to MediaMetadataRetriever.METADATA_KEY_MIMETYPE,
+                "Number of tracks" to MediaMetadataRetriever.METADATA_KEY_NUM_TRACKS
             ).mapNotNull { (label, key) ->
                 r.extractMetadata(key)?.takeIf { it.isNotBlank() }?.let { MetaField(label, it) }
             }
@@ -404,30 +430,115 @@ object MetadataEngine {
         }
     }
 
+    /** Supported editable fields only; all other media formats stay view-only. */
+    fun editableFields(kind: Kind): List<String> = when (kind) {
+        Kind.MP3 -> Mp3Metadata.editable.keys.toList()
+        Kind.PDF -> PdfMetadata.editable
+        Kind.OFFICE -> OfficeMetadataEditor.editable
+        Kind.MP4 -> Mp4Metadata.editable.keys.toList()
+        else -> emptyList()
+    }
+
+    fun canEdit(context: Context, uri: Uri, name: String, mime: String): Boolean = runCatching {
+        when (kindOf(name, mime)) {
+            Kind.IMAGE -> true
+            Kind.MP3 -> Mp3Metadata.canEdit(load(context, uri))
+            Kind.PDF -> PdfMetadata.canEdit(context, load(context, uri))
+            Kind.OFFICE -> OfficeMetadataEditor.canEdit(load(context, uri), name.substringAfterLast('.', ""))
+            Kind.MP4 -> {
+                val size = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+                size in 0..MAX_BYTES && Mp4Metadata.canEdit(context, load(context, uri))
+            }
+            else -> false
+        }
+    }.getOrDefault(false)
+
+    fun edit(context: Context, uri: Uri, name: String, mime: String, edits: Map<String, String>): CleanResult =
+        when (kindOf(name, mime)) {
+            Kind.MP3 -> Mp3Metadata.edit(load(context, uri), edits)
+            Kind.PDF -> PdfMetadata.edit(context, load(context, uri), edits)
+            Kind.OFFICE -> OfficeMetadataEditor.edit(load(context, uri), name.substringAfterLast('.', ""), edits)
+            Kind.MP4 -> Mp4Metadata.edit(context, load(context, uri), edits)
+            else -> error("Metadata editing is not supported for this format")
+        }
+
     // ---------- Public API ----------
-    fun load(context: Context, uri: Uri): ByteArray {
+    fun load(context: Context, uri: Uri, limit: Long = MAX_BYTES): ByteArray {
         val size = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
-        check(size < 0 || size <= MAX_BYTES) { "File is larger than ${MAX_BYTES / (1024 * 1024)} MB limit" }
-        return context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Could not read this file")
+        check(size < 0 || size <= limit) { "File is larger than the ${limit / (1024 * 1024)} MB processing limit" }
+        return context.contentResolver.openInputStream(uri)?.use { readBounded(it, limit) } ?: error("Could not read this file")
+    }
+
+    /** Enforce limits while reading, including providers with unknown or incorrect lengths. */
+    internal fun readBounded(input: InputStream, limit: Long): ByteArray {
+        require(limit >= 0) { "Invalid read limit" }
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0L
+        while (true) {
+            // Read at most one byte beyond the allowance, then reject before buffering it.
+            val count = input.read(buffer, 0, minOf(buffer.size.toLong(), limit - total + 1).toInt())
+            if (count < 0) break
+            if (count == 0) {
+                val next = input.read()
+                if (next < 0) break
+                check(total < limit) { "File or archive entry is too large to process safely" }
+                output.write(next)
+                total++
+            } else {
+                total += count
+                check(total <= limit) { "File or archive entry is too large to process safely" }
+                output.write(buffer, 0, count)
+            }
+        }
+        return output.toByteArray()
     }
 
     /** Returns the metadata currently inside the file. An empty list means none found, not that the format is unsupported. */
     fun inspect(context: Context, uri: Uri, name: String, mime: String): List<MetaField> =
-        SensitiveScan.annotate(
-            when (kindOf(name, mime)) {
-                Kind.IMAGE -> inspectImage(load(context, uri))
-                Kind.OFFICE -> inspectOffice(load(context, uri))
-                Kind.MP3, Kind.OTHER_MEDIA -> inspectMedia(context, uri)
-                Kind.UNSUPPORTED -> emptyList()
+        when (kindOf(name, mime)) {
+            Kind.IMAGE -> inspectImage(load(context, uri))
+            Kind.OFFICE -> inspectOffice(load(context, uri))
+            Kind.PDF -> PdfMetadata.inspect(context, load(context, uri))
+            Kind.MP3 -> {
+                val tags = Mp3Metadata.inspect(load(context, uri))
+                val platform = runCatching { inspectMedia(context, uri) }.getOrDefault(emptyList())
+                tags + platform.filterNot { p -> tags.any { it.key == p.key } }
             }
-        )
+            Kind.MP4 -> {
+                // Large or unusual MP4s remain viewable via Android even if our safe
+                // metadata writer cannot read/remux them within its strict limits.
+                val size = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+                val container = if (size > MAX_BYTES) emptyList() else runCatching {
+                    Mp4Metadata.inspect(context, load(context, uri))
+                }.getOrDefault(emptyList())
+                val platform = runCatching { inspectMedia(context, uri) }.getOrDefault(emptyList())
+                container + platform.filterNot { p -> container.any { it.key == p.key } }
+            }
+            Kind.OTHER_MEDIA -> inspectMedia(context, uri)
+            Kind.UNSUPPORTED -> emptyList()
+        }
 
     /** Returns null when cleaning is not implemented for this format; the file is never touched in that case. */
     fun clean(context: Context, uri: Uri, name: String, mime: String): CleanResult? =
         when (kindOf(name, mime)) {
             Kind.IMAGE -> cleanImage(context, load(context, uri))
             Kind.MP3 -> cleanMp3(load(context, uri))
-            Kind.OFFICE -> cleanOffice(load(context, uri))
+            Kind.OFFICE -> {
+                val original = load(context, uri)
+                val result = cleanOffice(original)
+                val mainPart = when (name.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
+                    "docx" -> "word/document.xml"
+                    "xlsx" -> "xl/workbook.xml"
+                    "pptx" -> "ppt/presentation.xml"
+                    else -> error("Unsupported Office document type")
+                }
+                verifyOfficeCopy(result.bytes, mainPart)
+                OfficeMetadataEditor.verifyClean(original, result.bytes, name.substringAfterLast('.', ""))
+                result
+            }
+            Kind.PDF -> PdfMetadata.clean(context, load(context, uri))
+            Kind.MP4 -> Mp4Metadata.clean(context, load(context, uri))
             else -> null
         }
 }

@@ -1,8 +1,12 @@
 package com.metavault.cleaner
 
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.Manifest
 import android.app.Activity
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentSender
@@ -18,34 +22,36 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.util.LruCache
 import android.util.Size
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -55,28 +61,28 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.TextStyle
-import androidx.core.view.WindowCompat
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.LayoutDirection
+import kotlin.math.roundToInt
+import kotlin.math.abs
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -85,72 +91,46 @@ import java.io.FileNotFoundException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
-// Semantic colors shared with the web app (see style.css). They follow the system light or dark appearance.
-// MainActivity sets Pal.dark before composing; a system appearance change recreates the activity.
-private object Pal { var dark = true }
-private fun pick(dark: Long, light: Long) = Color(if (Pal.dark) dark else light)
-private val Bg get() = pick(0xFF0A0F1A, 0xFFF2F4F8)
-private val Surface1 get() = pick(0xFF121A2B, 0xFFFFFFFF)
-private val Surface2 get() = pick(0xFF1A2438, 0xFFF7F8FB)
-private val Line get() = pick(0xFF26334D, 0xFFD8DEE8)
-private val LineStrong get() = pick(0xFF3B4B6B, 0xFFB5BFCF)
-private val TextMain get() = pick(0xFFEEF2F8, 0xFF0B1018)
-private val Muted get() = pick(0xFFA9B4CA, 0xFF4B586D)
-private val Accent get() = pick(0xFF3A63E8, 0xFF2548C8)
-private val AccentSoft get() = pick(0xFF8EABFF, 0xFF2548C8)
-private val AccentTint get() = pick(0x248EABFF, 0x172548C8)
-private val Clean get() = pick(0xFF3DDC97, 0xFF0B6B40)
-private val OnClean get() = pick(0xFF04210F, 0xFFFFFFFF)
-private val Warn get() = pick(0xFFFFB86B, 0xFF8A4B00)
-private val Paper = Color(0xFFF3F5F8)
-private val PaperInk = Color(0xFF0B1018)
-private val PaperMuted = Color(0xFF4B586D)
-
-// Headings use Bricolage Grotesque, bundled in res/font so the app never downloads it. Body and data use system fonts.
-private val DisplayFont = FontFamily(
-    Font(R.font.bricolage_grotesque_semibold, FontWeight.SemiBold),
-    Font(R.font.bricolage_grotesque_bold, FontWeight.Bold)
-)
-private val BodyFont = FontFamily.Default
-private val MonoFont = FontFamily.Monospace
-
-private val VaultTypography = Typography(
-    headlineLarge = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 36.sp, lineHeight = 39.sp, letterSpacing = (-0.9).sp),
-    headlineMedium = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 28.sp, lineHeight = 32.sp, letterSpacing = (-0.6).sp),
-    titleLarge = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 26.sp, letterSpacing = (-0.3).sp),
-    titleMedium = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 22.sp, letterSpacing = (-0.2).sp),
-    bodyLarge = TextStyle(fontFamily = BodyFont, fontSize = 16.sp, lineHeight = 24.sp),
-    bodyMedium = TextStyle(fontFamily = BodyFont, fontSize = 14.sp, lineHeight = 21.sp),
-    bodySmall = TextStyle(fontFamily = BodyFont, fontSize = 13.sp, lineHeight = 18.sp),
-    labelLarge = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp),
-    labelMedium = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp),
-    labelSmall = TextStyle(fontFamily = BodyFont, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp)
-)
+import kotlinx.coroutines.sync.withPermit
 
 private enum class Page(val label: String) {
+    VIEW("View Metadata"), REMOVE("Remove Metadata"), EDIT("Edit Metadata"), SAVE("Advanced Save"),
     HOME("Home"), BROWSE("Browse"), PHOTOS("Photos"), VIDEOS("Videos"),
     AUDIO("Audio"), PDFS("PDF files"), DOCS("Documents"), CLEANER("Cleaner"),
-    HISTORY("History"), SETTINGS("Settings"), ABOUT("About")
+    HISTORY("History"), SETTINGS("Settings"), ABOUT("About"), APPEARANCE("Appearance")
 }
 
 private val LibraryPages = setOf(Page.PHOTOS, Page.VIDEOS, Page.AUDIO, Page.PDFS, Page.DOCS)
 
-private data class HistoryEntry(val name: String, val detail: String)
-private data class DeviceMedia(val uri: Uri, val name: String, val mime: String, val category: String)
+internal data class HistoryEntry(val name: String, val detail: String, val recordedAt: Long = android.os.SystemClock.elapsedRealtimeNanos())
+internal data class DeviceMedia(val uri: Uri, val name: String, val mime: String, val category: String, val size: Long?, val modified: Long?, val folder: String? = null)
 private data class BackupEntry(val file: File, val name: String, val uriString: String, val time: Long)
 
 /** One place that says what each category supports; used by the Browse cards and the gallery header. */
 private fun supportShort(page: Page): Pair<String, Boolean> = when (page) {
     Page.PHOTOS -> "View · edit · clean" to true
-    Page.VIDEOS -> "View only" to false
+    Page.VIDEOS -> "MP4 metadata · others view only" to true
     Page.AUDIO -> "MP3 clean · others view only" to true
-    Page.PDFS -> "Not supported yet" to false
+    Page.PDFS -> "View · remove document metadata" to true
     else -> "DOCX · XLSX · PPTX clean" to true
 }
 
 private fun categoryKey(page: Page) = when (page) {
     Page.PHOTOS -> "Photo"; Page.VIDEOS -> "Video"; Page.AUDIO -> "Audio"; Page.PDFS -> "PDF"; else -> "Document"
+}
+
+private fun permissionCategory(page: Page) = when (page) {
+    Page.PHOTOS -> MediaAccessPolicy.Category.PHOTOS
+    Page.VIDEOS -> MediaAccessPolicy.Category.VIDEOS
+    Page.AUDIO -> MediaAccessPolicy.Category.AUDIO
+    else -> MediaAccessPolicy.Category.DOCUMENTS
+}
+
+private fun mediaAccess(context: Context, page: Page): MediaAccessPolicy.Access {
+    val granted = listOf(MediaAccessPolicy.STORAGE, MediaAccessPolicy.IMAGES,
+        MediaAccessPolicy.VIDEO, MediaAccessPolicy.AUDIO, MediaAccessPolicy.SELECTED)
+        .filter { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }.toSet()
+    return MediaAccessPolicy.access(Build.VERSION.SDK_INT, permissionCategory(page), granted, hasAllFilesAccess())
 }
 
 // ---------- Device library ----------
@@ -160,48 +140,42 @@ private fun hasAllFilesAccess(): Boolean = Build.VERSION.SDK_INT >= 30 && Enviro
 private fun loadDeviceMedia(context: Context): List<DeviceMedia> {
     val resolver = context.contentResolver
     val results = mutableListOf<DeviceMedia>()
-    val allFiles = hasAllFilesAccess()
-    fun granted(permission: String) = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
-    val partialVisual = Build.VERSION.SDK_INT >= 34 && granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
 
-    // Each category has its own limit, so a large category (photos) can never hide the others.
-    fun read(collection: Uri, category: String, allowed: Boolean, selection: String? = null, args: Array<String>? = null, limit: Int = 5000) {
+    fun read(collection: Uri, category: String, allowed: Boolean, selection: String? = null, args: Array<String>? = null) {
         if (!allowed) return
-        val projection = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.MIME_TYPE)
+        val folderColumn = if (Build.VERSION.SDK_INT >= 29) MediaStore.MediaColumns.RELATIVE_PATH else MediaStore.MediaColumns.DATA
+        val projection = arrayOf(folderColumn, MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.MIME_TYPE,
+            MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_MODIFIED)
         runCatching {
             resolver.query(collection, projection, selection, args, MediaStore.MediaColumns.DATE_MODIFIED + " DESC")?.use { cursor ->
                 val idCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
                 val nameCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
                 val mimeCol = cursor.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
-                var count = 0
-                while (cursor.moveToNext() && count < limit) {
+                val sizeCol = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                val dateCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+                fun number(col: Int) = if (col >= 0 && !cursor.isNull(col)) cursor.getLong(col) else null
+                while (cursor.moveToNext()) {
                     val id = cursor.getLong(idCol)
                     val name = cursor.getString(nameCol) ?: "Unnamed file"
                     val mime = if (mimeCol >= 0) cursor.getString(mimeCol) ?: "application/octet-stream" else "application/octet-stream"
-                    results.add(DeviceMedia(android.content.ContentUris.withAppendedId(collection, id), name, mime, category))
-                    count++
+                    val path = cursor.getString(cursor.getColumnIndexOrThrow(folderColumn))
+                    val folder = if (Build.VERSION.SDK_INT >= 29) path else path?.let { File(it).parent }
+                    results.add(DeviceMedia(android.content.ContentUris.withAppendedId(collection, id), name, mime, category, number(sizeCol), number(dateCol), folder))
                 }
             }
         }
     }
 
-    val imagesOk: Boolean
-    val videosOk: Boolean
-    val audioOk: Boolean
-    if (Build.VERSION.SDK_INT >= 33) {
-        imagesOk = allFiles || granted(Manifest.permission.READ_MEDIA_IMAGES) || partialVisual
-        videosOk = allFiles || granted(Manifest.permission.READ_MEDIA_VIDEO) || partialVisual
-        audioOk = allFiles || granted(Manifest.permission.READ_MEDIA_AUDIO)
-    } else {
-        val legacy = allFiles || granted(Manifest.permission.READ_EXTERNAL_STORAGE)
-        imagesOk = legacy; videosOk = legacy; audioOk = legacy
-    }
+    val visualAccess = setOf(MediaAccessPolicy.Access.FULL, MediaAccessPolicy.Access.SELECTED)
+    val imagesOk = mediaAccess(context, Page.PHOTOS) in visualAccess
+    val videosOk = mediaAccess(context, Page.VIDEOS) in visualAccess
+    val audioOk = mediaAccess(context, Page.AUDIO) == MediaAccessPolicy.Access.FULL
     read(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "Photo", imagesOk)
     read(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "Video", videosOk)
     read(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, "Audio", audioOk)
 
     // PDF and Office files are only listed by Android with all-files access (or on Android 9 and below).
-    val filesOk = allFiles || (Build.VERSION.SDK_INT < 30 && granted(Manifest.permission.READ_EXTERNAL_STORAGE))
+    val filesOk = mediaAccess(context, Page.DOCS) == MediaAccessPolicy.Access.FULL
     val files = MediaStore.Files.getContentUri("external")
     val nameCol = MediaStore.MediaColumns.DISPLAY_NAME
     read(files, "PDF", filesOk, "$nameCol LIKE ?", arrayOf("%.pdf"))
@@ -210,7 +184,7 @@ private fun loadDeviceMedia(context: Context): List<DeviceMedia> {
 }
 
 /** Android hides GPS tags of gallery photos unless we ask for the original (needs ACCESS_MEDIA_LOCATION). */
-private fun originalUri(context: Context, uri: Uri): Uri {
+internal fun originalUri(context: Context, uri: Uri): Uri {
     if (Build.VERSION.SDK_INT >= 29 && uri.authority == MediaStore.AUTHORITY &&
         context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
     ) {
@@ -223,22 +197,43 @@ private val thumbCache = object : LruCache<String, Bitmap>(48 * 1024) {
     override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
 }
 
-private fun loadThumb(context: Context, uri: Uri, size: Int): Bitmap? {
-    val key = uri.toString() + "@" + size
+private val thumbnailSlots = kotlinx.coroutines.sync.Semaphore(4)
+private fun loadThumb(context: Context, uri: Uri, size: Int, modified: Long?): Bitmap? {
+    val key = "$uri@$size@$modified"
     thumbCache.get(key)?.let { return it }
     val bitmap = runCatching {
         if (Build.VERSION.SDK_INT >= 29) context.contentResolver.loadThumbnail(uri, Size(size, size), null)
-        else context.contentResolver.openInputStream(uri)?.use { s ->
-            BitmapFactory.decodeStream(s, null, BitmapFactory.Options().apply { inSampleSize = 8 })
+        else {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > size * 2) sample *= 2
+            context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+            }
         }
     }.getOrNull()
     if (bitmap != null) thumbCache.put(key, bitmap)
     return bitmap
 }
 
+/** Decode only a display-sized bitmap; a camera photo must not exhaust the UI heap. */
+private fun decodeBackground(context: Context, uri: Uri): Bitmap? {
+    val resolver = context.contentResolver
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 2048) sample *= 2
+    return resolver.openInputStream(uri)?.use {
+        BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+    }
+}
+
 // ---------- Saving and backups ----------
 
-private fun sanitizeName(name: String): String =
+internal fun sanitizeName(name: String): String =
     name.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifBlank { "metavault-file" }
 
 private fun mimeForExt(ext: String): String = when (ext.lowercase(Locale.ROOT)) {
@@ -249,37 +244,6 @@ private fun mimeForExt(ext: String): String = when (ext.lowercase(Locale.ROOT)) 
 }
 
 private fun isImageExt(ext: String) = ext.lowercase(Locale.ROOT) in setOf("jpg", "jpeg", "png", "webp")
-
-@androidx.annotation.RequiresApi(29)
-private fun saveToGallery(context: Context, bytes: ByteArray, displayName: String, mime: String): Uri {
-    val resolver = context.contentResolver
-    val values = ContentValues().apply {
-        put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
-        put(MediaStore.Images.Media.MIME_TYPE, mime)
-        put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/MetaVault")
-        put(MediaStore.Images.Media.IS_PENDING, 1)
-    }
-    val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("Could not create the new image")
-    try {
-        resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("Could not open the new image for writing")
-        values.clear()
-        values.put(MediaStore.Images.Media.IS_PENDING, 0)
-        resolver.update(uri, values, null, null)
-    } catch (e: Exception) {
-        resolver.delete(uri, null, null)
-        throw e
-    }
-    return uri
-}
-
-private fun backupOriginal(context: Context, uri: Uri, name: String): File {
-    val dir = File(context.filesDir, "backups").apply { mkdirs() }
-    val file = File(dir, System.currentTimeMillis().toString() + "__" + sanitizeName(name) + ".bak")
-    context.contentResolver.openInputStream(uri)?.use { input -> file.outputStream().use { out -> input.copyTo(out) } }
-        ?: error("Could not read the original")
-    File(dir, file.name + ".uri").writeText(uri.toString())
-    return file
-}
 
 private fun loadBackups(context: Context): List<BackupEntry> {
     val dir = File(context.filesDir, "backups")
@@ -292,60 +256,111 @@ private fun loadBackups(context: Context): List<BackupEntry> {
 }
 
 class MainActivity : ComponentActivity() {
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == FileToolsService.SHOW) FileToolsSession.get(this).visible = true
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val night = android.content.res.Configuration.UI_MODE_NIGHT_MASK
-        Pal.dark = (resources.configuration.uiMode and night) == android.content.res.Configuration.UI_MODE_NIGHT_YES
-        window.statusBarColor = Bg.toArgb()
-        window.navigationBarColor = Surface1.toArgb()
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = !Pal.dark
-            isAppearanceLightNavigationBars = !Pal.dark
-        }
-        setContent { MetaVaultApp() }
+        enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
+        val batch = androidx.lifecycle.ViewModelProvider(this)[BatchCleanerModel::class.java]
+        AppearanceState.load(this)
+        if (intent.action == FileToolsService.SHOW) FileToolsSession.get(this).visible = true
+        setContent { MetaVaultApp(batch) }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MetaVaultApp() {
+private fun MetaVaultApp(batch: BatchCleanerModel) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
+    // The 32-bit ARM and x86 builds keep the original lightweight glass UI.
+    val glassState = remember { if (supportsArm64LiquidGlass()) dev.chrisbanes.haze.HazeState() else null }
     val snackbar = remember { SnackbarHostState() }
     var page by remember { mutableStateOf(Page.HOME) }
+    var customPhotoUri by remember { mutableStateOf(context.getSharedPreferences("metavault_ui", Context.MODE_PRIVATE).getString("background_photo", null)) }
+    val previewThemes = AppearanceState.current.preview
+    val homeScrollState = rememberScrollState()
+    val otherScrollState = key(page) { rememberScrollState() }
+    val mainScrollState = if (page == Page.HOME) homeScrollState else otherScrollState
+    var status by remember { mutableStateOf("Your files stay on this device.") }
+    var customPhotoBitmap by remember(customPhotoUri) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(customPhotoUri) {
+        customPhotoBitmap = customPhotoUri?.let { raw ->
+            withContext(Dispatchers.IO) { runCatching { decodeBackground(context, Uri.parse(raw)) }.getOrNull() }
+        }
+    }
+    val backgroundPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            customPhotoUri = uri.toString()
+            context.getSharedPreferences("metavault_ui", Context.MODE_PRIVATE).edit().putString("background_photo", uri.toString()).apply()
+            status = "Custom background photo applied."
+        }
+    }
     var selectedUri by remember { mutableStateOf<Uri?>(null) }
     var fileName by remember { mutableStateOf("No file selected") }
     var mime by remember { mutableStateOf("image/jpeg") }
-    var convert by remember { mutableStateOf(false) }
-    var output by remember { mutableStateOf("image/jpeg") }
+    var originPage by remember { mutableStateOf(Page.HOME) }
+    var removeFrom by remember { mutableStateOf(Page.HOME) }
+    // Quick Clean: pick any file and go straight to the Copy ready screen. Back from it returns to Home.
+    var quickFlow by remember { mutableStateOf(false) }
+    var preparedFrom by remember { mutableStateOf(Page.REMOVE) }
+    var pendingPage by rememberSaveable { mutableStateOf(Page.VIEW) }
+    var browseForMetadata by rememberSaveable { mutableStateOf(false) }
+    var expectedEdits by remember { mutableStateOf(emptyMap<String, String>()) }
+    var sourceFormatBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var sourceFormat by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("Your files stay on this device.") }
+    var metadataJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var cleanerGroup by rememberSaveable { mutableStateOf(CleanerGroup.Visual) }
     var readyBytes by remember { mutableStateOf<ByteArray?>(null) }
     var outBase by remember { mutableStateOf("metavault-clean") }
     var outExt by remember { mutableStateOf("jpg") }
     var lastAction by remember { mutableStateOf("Clean copy saved") }
-    var history by remember { mutableStateOf(listOf<HistoryEntry>()) }
+    val fileTools = remember { FileToolsSession.get(context) }
+    var history by batch.history
     var backups by remember { mutableStateOf(listOf<BackupEntry>()) }
     var deviceMedia by remember { mutableStateOf(emptyList<DeviceMedia>()) }
-    var libraryStatus by remember { mutableStateOf("Requesting media access…") }
     var libraryLoading by remember { mutableStateOf(false) }
-    var reloadTick by remember { mutableStateOf(0) }
+    var reloadTick by remember { mutableIntStateOf(0) }
+    var metadataReloadTick by remember { mutableIntStateOf(0) }
+    var requestedCategory by remember { mutableStateOf<Page?>(null) }
     var confirmOverwrite by remember { mutableStateOf(false) }
     val retryOverwrite = remember { mutableStateOf<(() -> Unit)?>(null) }
     var fields by remember { mutableStateOf<List<MetaField>?>(null) }
     var inspecting by remember { mutableStateOf(false) }
     var inspectError by remember { mutableStateOf<String?>(null) }
     val editValues = remember { mutableStateMapOf<String, String>() }
+    var editAvailable by remember { mutableStateOf(false) }
+    val hasLocationAccess = remember(reloadTick, metadataReloadTick) {
+        Build.VERSION.SDK_INT < 29 || context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
+    }
     val allFiles = remember(reloadTick) { hasAllFilesAccess() }
-    val counts = remember(deviceMedia) { deviceMedia.groupingBy { it.category }.eachCount() }
+    val accessByPage = remember(reloadTick) { LibraryPages.associateWith { mediaAccess(context, it) } }
+    val browserState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val kind = if (selectedUri != null) MetadataEngine.kindOf(fileName, mime) else MetadataEngine.Kind.UNSUPPORTED
-    val saveName = sanitizeName(outBase) + "." + outExt
 
-    fun say(message: String) {
+    fun say(message: String, saved: Boolean = false) {
         status = message
         scope.launch {
             snackbar.currentSnackbarData?.dismiss()
-            snackbar.showSnackbar(message)
+            if (saved) snackbar.showSnackbar(SavedNotice(message)) else snackbar.showSnackbar(message)
+        }
+    }
+
+    BackHandler(enabled = page != Page.HOME || busy) {
+        if (busy) say("Please wait for the current file operation to finish.")
+        else page = when (page) {
+            Page.SAVE -> preparedFrom
+            Page.REMOVE -> removeFrom
+            Page.EDIT, Page.VIEW -> originPage
+            in LibraryPages -> Page.BROWSE
+            Page.ABOUT, Page.APPEARANCE -> Page.SETTINGS
+            else -> Page.HOME
         }
     }
 
@@ -358,47 +373,71 @@ private fun MetaVaultApp() {
         lifecycle?.addObserver(observer)
         onDispose { lifecycle?.removeObserver(observer) }
     }
-    LaunchedEffect(reloadTick) {
+    LaunchedEffect(batch.refresh, fileTools.refresh) {
+        if (batch.refresh + fileTools.refresh > 0) thumbCache.evictAll()
+    }
+    LaunchedEffect(reloadTick, batch.refresh, fileTools.refresh) {
         libraryLoading = true
         val (list, saved) = withContext(Dispatchers.IO) { loadDeviceMedia(context) to loadBackups(context) }
         deviceMedia = list
         backups = saved
-        libraryStatus = if (list.isEmpty()) "No accessible files found. Allow media access, and all-files access for PDF and Office files."
-        else "Loaded " + list.size + " files from device storage."
         libraryLoading = false
     }
 
-    LaunchedEffect(selectedUri) {
+    // Keep the last inspection when navigating to Advanced Save and back.
+    // Batch/history refreshes must not restart a potentially expensive metadata read.
+    LaunchedEffect(selectedUri, fileName, mime, hasLocationAccess, metadataReloadTick) {
         val uri = selectedUri
+        inspecting = uri != null
         fields = null
         inspectError = null
         editValues.clear()
+        editAvailable = false
         if (uri != null) {
-            inspecting = true
-            runCatching { withContext(Dispatchers.IO) { MetadataEngine.inspect(context, originalUri(context, uri), fileName, mime) } }
-                .onSuccess { list ->
-                    fields = list
-                    list.forEach { f -> if (f.key in MetadataEngine.EDITABLE_IMAGE_TAGS) editValues[f.key] = f.value }
+            try {
+                // Do not let a slow metadata reader or edit-capability probe hold the UI
+                // in an infinite loading state. A new selection cancels this inspection.
+                val result = kotlinx.coroutines.withTimeout(20_000L) {
+                    withContext(Dispatchers.IO) {
+                        val source = originalUri(context, uri)
+                        MetadataEngine.inspect(context, source, fileName, mime)
+                    }
                 }
-                .onFailure { inspectError = "Could not read metadata: ${it.message}" }
-            inspecting = false
+                fields = result
+                val supported = MetadataEngine.EDITABLE_IMAGE_TAGS.keys +
+                    MetadataEngine.editableFields(MetadataEngine.kindOf(fileName, mime))
+                result.forEach { f -> if (f.key in supported) editValues[f.key] = f.value }
+                // Capability detection must not block metadata display.
+                editAvailable = kotlinx.coroutines.withTimeoutOrNull(5_000L) {
+                    withContext(Dispatchers.IO) {
+                        MetadataEngine.canEdit(context, originalUri(context, uri), fileName, mime)
+                    }
+                } ?: false
+            } catch (cancelled: kotlinx.coroutines.TimeoutCancellationException) {
+                inspectError = "Metadata reading timed out. Try another file or reopen this file."
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                inspectError = "Could not read metadata: ${error.message ?: "Unknown error"}"
+            } finally {
+                inspecting = false
+            }
         }
     }
 
     val mediaPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
         reloadTick++
-        if (grants.values.none { it }) libraryStatus = "Media permission was denied. Use the system picker to select items manually."
+        if (grants.values.none { it }) say("Access was not granted. You can still use the file picker, or change access in Android Settings.")
     }
-    LaunchedEffect(Unit) {
-        val requested = buildList {
-            if (Build.VERSION.SDK_INT >= 33) {
-                add(Manifest.permission.READ_MEDIA_IMAGES); add(Manifest.permission.READ_MEDIA_VIDEO); add(Manifest.permission.READ_MEDIA_AUDIO)
-                if (Build.VERSION.SDK_INT >= 34) add(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
-            } else add(Manifest.permission.READ_EXTERNAL_STORAGE)
-            if (Build.VERSION.SDK_INT >= 29) add(Manifest.permission.ACCESS_MEDIA_LOCATION)
-        }
-        val missing = requested.filter { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isNotEmpty()) mediaPermissionLauncher.launch(missing.toTypedArray())
+    val locationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) metadataReloadTick++
+        else say("Location metadata access was not granted. Android may hide GPS fields.")
+    }
+    val openAppPermissions: () -> Unit = {
+        runCatching {
+            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${context.packageName}")))
+        }.onFailure { say("Could not open Android settings. Use the system file picker instead.") }
     }
 
     val openAllFilesAccess: () -> Unit = {
@@ -408,8 +447,14 @@ private fun MetaVaultApp() {
         } else say("Use the file picker to choose files on this Android version.")
     }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
+    fun inspectDocument(uri: Uri) {
+            // Keep SAF access for later backup restore where the provider allows it.
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            }.onFailure {
+                runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            }
             selectedUri = uri
             fileName = "No file selected"
             runCatching {
@@ -421,43 +466,69 @@ private fun MetaVaultApp() {
             if (fileName == "No file selected") fileName = uri.lastPathSegment?.substringAfterLast('/') ?: "Selected file"
             readyBytes = null
             status = "File selected."
-            page = Page.CLEANER
+            if (page !in listOf(Page.VIEW, Page.EDIT, Page.REMOVE, Page.SAVE)) originPage = page
+            page = if (browseForMetadata) pendingPage else Page.VIEW
+            browseForMetadata = false
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            inspectDocument(uri)
+            page = pendingPage
+            browseForMetadata = false
         }
     }
-    val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        val bytes = readyBytes
-        if (uri != null && bytes != null) {
-            scope.launch {
-                runCatching {
-                    withContext(Dispatchers.IO) {
-                        context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-                            ?: error("Could not open destination")
-                    }
-                }.onSuccess {
-                    say("Saved as a new file. Original file is untouched.")
-                    history = listOf(HistoryEntry(fileName, lastAction)) + history
-                    readyBytes = null
-                }.onFailure { say("Save failed: ${it.message}") }
-            }
-        }
+    fun enter(destination: Page, pick: Boolean = false, types: Array<String> = arrayOf("*/*")) {
+        if (busy) return
+        quickFlow = false
+        if (destination == Page.REMOVE) removeFrom = page
+        if (page !in listOf(Page.VIEW, Page.EDIT, Page.REMOVE, Page.SAVE)) originPage = page
+        pendingPage = destination
+        readyBytes = null
+        sourceFormatBytes = null
+        expectedEdits = emptyMap()
+        status = ""
+        if (selectedUri == null || pick) picker.launch(types) else page = destination
     }
     val writeConsentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) retryOverwrite.value?.invoke()
         else { say("Permission to overwrite was not granted. Your original is unchanged."); busy = false }
     }
 
-    fun openMedia(item: DeviceMedia) {
-        selectedUri = item.uri; fileName = item.name; mime = item.mime
-        readyBytes = null; status = "File selected."; page = Page.CLEANER
+    fun openMedia(item: DeviceMedia, action: BrowserAction? = null) {
+        if (busy) return
+        if (action == BrowserAction.Compress) {
+            if (fileTools.busy || (fileTools.sources.isNotEmpty() && fileTools.sources.singleOrNull()?.uri != item.uri)) {
+                say("Finish or close the current compression session first.")
+                fileTools.open(null)
+            } else fileTools.open(item.uri)
+            return
+        }
+        val destination = when (action) {
+            BrowserAction.Edit -> Page.EDIT
+            BrowserAction.Remove -> Page.REMOVE
+            BrowserAction.View -> Page.VIEW
+            else -> if (browseForMetadata) pendingPage else Page.VIEW
+        }
+        originPage = page
+        if (destination == Page.REMOVE) removeFrom = page
+        quickFlow = false
+        selectedUri = item.uri
+        fileName = item.name
+        mime = item.mime
+        readyBytes = null
+        sourceFormatBytes = null
+        expectedEdits = emptyMap()
+        status = "File selected."
+        page = destination
+        browseForMetadata = false
     }
 
-    fun overwriteOriginal(uri: Uri, bytes: ByteArray, label: String, detail: String, retried: Boolean = false) {
+    fun overwriteOriginal(uri: Uri, bytes: ByteArray, label: String, detail: String, backup: File, retried: Boolean = false, verify: (Uri) -> Unit = {}) {
         scope.launch {
             busy = true
             val outcome: Pair<String, IntentSender?> = withContext(Dispatchers.IO) {
                 try {
-                    context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) }
-                        ?: error("Could not open the original for writing")
+                    writeWithRecovery(context, uri, bytes, backup, verify)
                     "ok" to null
                 } catch (e: SecurityException) {
                     if (Build.VERSION.SDK_INT >= 29 && e is android.app.RecoverableSecurityException) "consent" to e.userAction.actionIntent.intentSender
@@ -472,15 +543,18 @@ private fun MetaVaultApp() {
             val (code, sender) = outcome
             when {
                 code == "ok" -> {
-                    say("Done. The original was replaced. A backup is kept; restore it from History.")
+                    say("Done. The original was replaced. A backup is kept; restore it from History.", saved = true)
                     history = listOf(HistoryEntry(label, detail)) + history
                     readyBytes = null
+                    sourceFormatBytes = null
+                    if (page == Page.SAVE) page = preparedFrom
                     thumbCache.evictAll()
+                    metadataReloadTick++
                     reloadTick++
                     busy = false
                 }
                 code == "consent" && !retried -> {
-                    retryOverwrite.value = { overwriteOriginal(uri, bytes, label, detail, true) }
+                    retryOverwrite.value = { overwriteOriginal(uri, bytes, label, detail, backup, true, verify) }
                     val request = sender ?: runCatching {
                         if (Build.VERSION.SDK_INT >= 30) MediaStore.createWriteRequest(context.contentResolver, listOf(uri)).intentSender else null
                     }.getOrNull()
@@ -493,49 +567,65 @@ private fun MetaVaultApp() {
         }
     }
 
+    fun verifyEdits(uri: Uri) {
+        if (expectedEdits.isNotEmpty()) verifyMetadataEdits(context, uri, outExt, expectedEdits)
+    }
+
     fun startOverwrite() {
         val uri = selectedUri
         val bytes = readyBytes
         if (uri == null || bytes == null) return
         scope.launch {
             busy = true; status = "Backing up the original first…"
-            val backupFailure = try {
-                withContext(Dispatchers.IO) { backupOriginal(context, originalUri(context, uri), fileName) }
-                null
-            } catch (e: Exception) { e.message ?: "unknown error" }
-            if (backupFailure != null) {
-                say("Could not create a backup, so nothing was overwritten: $backupFailure")
-                busy = false
-            } else {
+            try {
+                val backup = withContext(Dispatchers.IO) { backupOriginal(context, uri, fileName) }
                 backups = withContext(Dispatchers.IO) { loadBackups(context) }
-                overwriteOriginal(uri, bytes, fileName, "$lastAction (original overwritten)")
+                overwriteOriginal(uri, bytes, fileName, "$lastAction (original overwritten)", backup, verify = ::verifyEdits)
+            } catch (e: Exception) {
+                say("Could not back up the original: ${e.message}")
+                busy = false
             }
         }
     }
 
-    fun saveAsNew() {
+    fun saveSingleCopy(tree: Uri?) {
         val bytes = readyBytes ?: return
-        if (isImageExt(outExt) && Build.VERSION.SDK_INT >= 29) {
-            scope.launch {
-                busy = true; status = "Saving new image…"
-                runCatching {
-                    withContext(Dispatchers.IO) { saveToGallery(context, bytes, saveName, mimeForExt(outExt)) }
-                }.onSuccess {
-                    say("Saved as a new image in Pictures/MetaVault. Original file is untouched.")
-                    history = listOf(HistoryEntry(saveName, "$lastAction (new image)")) + history
+        val source = selectedUri ?: return
+        val stem = outBase
+        val ext = outExt
+        val outputMime = if (isImageExt(ext)) mimeForExt(ext) else mime
+        if (busy || !validStem(stem)) return
+        busy = true
+        scope.launch {
+            try {
+                val name = withContext(Dispatchers.IO) {
+                    saveCopy(context, tree, bytes, stem, ext, outputMime, SelectedSources(context, listOf(source)), batch::decide, ::verifyEdits)
+                }
+                if (name == null) say("Skipped. Your processed file is still ready.")
+                else {
+                    say("Saved and verified $name.", saved = true)
+                    history = listOf(HistoryEntry(name, lastAction)) + history
                     readyBytes = null
-                    reloadTick++
-                }.onFailure { say("Save failed: ${it.message}") }
+                    sourceFormatBytes = null
+                    page = preparedFrom
+                }
+            } catch (e: Exception) {
+                say("Save failed: ${e.localizedMessage}. You can choose another folder or name.")
+            } finally {
                 busy = false
+                reloadTick++
             }
-        } else saver.launch(saveName)
+        }
     }
+    val singleFolder = rememberLauncherForActivityResult(LocalFolder) { uri -> if (uri != null) saveSingleCopy(uri) }
 
     fun restoreBackup(entry: BackupEntry) {
+        if (busy) return
+        busy = true
         scope.launch {
             val bytes = withContext(Dispatchers.IO) { runCatching { entry.file.readBytes() }.getOrNull() }
-            if (bytes == null) { say("The backup file could not be read."); return@launch }
-            overwriteOriginal(Uri.parse(entry.uriString), bytes, entry.name, "Original restored from backup")
+            if (bytes == null) { busy = false; say("The backup file could not be read."); return@launch }
+            overwriteOriginal(Uri.parse(entry.uriString), bytes, entry.name, "Original restored from backup", entry.file)
         }
     }
 
@@ -549,55 +639,153 @@ private fun MetaVaultApp() {
         }
     }
 
-    MaterialTheme(
-        colorScheme = (if (Pal.dark) darkColorScheme() else lightColorScheme()).copy(
-            background = Bg, surface = Surface1, surfaceVariant = Surface2,
-            primary = Accent, onPrimary = Color.White,
-            secondary = AccentSoft, onSecondary = if (Pal.dark) PaperInk else Color.White,
-            secondaryContainer = AccentTint, onSecondaryContainer = TextMain,
-            tertiary = Clean, onTertiary = OnClean,
-            onBackground = TextMain, onSurface = TextMain, onSurfaceVariant = Muted,
-            outline = LineStrong, outlineVariant = Line
-        ),
-        typography = VaultTypography
-    ) {
+    fun prepareMetadata(edit: Boolean) {
+        val uri = selectedUri ?: return
+        if (busy) return
+        val changes = if (edit) changedMetadata(fields.orEmpty(), editValues) else emptyMap()
+        if (edit && (!editAvailable || changes.isEmpty())) return
+        busy = true
+        status = if (edit) "Applying changes…" else "Preparing cleaned copy…"
+        metadataJob = scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val input = originalUri(context, uri)
+                    when {
+                        !edit -> MetadataEngine.clean(context, input, fileName, mime) ?: error("MetaVault cannot clean this file type yet.")
+                        kind == MetadataEngine.Kind.IMAGE -> MetadataEngine.editImage(context, input,
+                            changes.mapKeys { MetadataEngine.EDITABLE_IMAGE_TAGS.getValue(it.key) })
+                        else -> MetadataEngine.edit(context, input, fileName, mime, changes)
+                    }
+                }
+                expectedEdits = changes
+                sourceFormat = metadataExtension(fileName, mime)
+                sourceFormatBytes = result.bytes
+                readyBytes = result.bytes
+                outBase = fileName.substringBeforeLast('.', fileName) + if (edit) "-edited" else "-clean"
+                outExt = sourceFormat
+                lastAction = if (edit) "Edited copy saved" else "Clean copy saved"
+                status = result.note
+                preparedFrom = if (quickFlow) Page.HOME else page
+                page = Page.SAVE
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                status = "Metadata preparation cancelled."
+                if (quickFlow) { quickFlow = false; page = Page.HOME }
+                throw e
+            } catch (e: Exception) {
+                status = e.localizedMessage ?: "Metadata processing failed."
+                if (quickFlow) { quickFlow = false; page = Page.HOME; say(status) }
+            } finally { metadataJob = null; busy = false }
+        }
+    }
+    val quickPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && !busy) {
+            expectedEdits = emptyMap()
+            quickFlow = true
+            inspectDocument(uri)
+            prepareMetadata(false)
+        }
+    }
+    fun selectSaveFormat(ext: String) {
+        val prepared = sourceFormatBytes ?: return
+        if (busy || ext == outExt) return
+        busy = true
+        scope.launch {
+            try {
+                readyBytes = if (ext == sourceFormat) prepared else withContext(Dispatchers.IO) {
+                    convertMetadataCopy(context, prepared, ext, expectedEdits)
+                }
+                outExt = ext
+            } catch (e: Exception) { say(e.localizedMessage ?: "Conversion failed.") }
+            finally { busy = false }
+        }
+    }
+
+    AuroraTheme(photoBackground = customPhotoBitmap != null) {
+        CompositionLocalProvider(LocalFrostedGlass provides glassState) {
+        BatchCleanerDialog(batch)
+        requestedCategory?.let { requested ->
+            AlertDialog(
+                onDismissRequest = { requestedCategory = null },
+                title = { Text("Access to ${requested.label.lowercase(Locale.ROOT)}") },
+                text = { Text("MetaVault uses this access to list ${requested.label.lowercase(Locale.ROOT)} on your device. Files stay local. You can choose selected items where Android supports it, or use the file picker without library access.") },
+                confirmButton = {
+                    AuroraTextButton(onClick = {
+                        requestedCategory = null
+                        mediaPermissionLauncher.launch(MediaAccessPolicy.permissions(
+                            Build.VERSION.SDK_INT, permissionCategory(requested)).toTypedArray())
+                    }) { Text("Continue") }
+                },
+                dismissButton = {
+                    AuroraTextButton(onClick = { requestedCategory = null; picker.launch(arrayOf("*/*")) }) { Text("Use file picker") }
+                }
+            )
+        }
         if (confirmOverwrite) {
             AlertDialog(
                 onDismissRequest = { confirmOverwrite = false },
                 containerColor = Surface2,
                 title = { Text("Overwrite original?") },
-                text = { Text("The original file will be replaced by the processed version. MetaVault first stores a backup inside the app, and you can restore it from History.") },
-                confirmButton = { TextButton(onClick = { confirmOverwrite = false; startOverwrite() }) { Text("Overwrite", color = Warn) } },
-                dismissButton = { TextButton(onClick = { confirmOverwrite = false }) { Text("Cancel") } }
+                text = { Text("$fileName will be replaced by the processed version. MetaVault first stores a backup inside the app, and you can restore it from History.") },
+                confirmButton = { AuroraTextButton(onClick = { confirmOverwrite = false; startOverwrite() }) { Text("Overwrite", color = Warn) } },
+                dismissButton = { AuroraTextButton(onClick = { confirmOverwrite = false }) { Text("Cancel") } }
             )
         }
         Box(Modifier.fillMaxSize().background(Bg)) {
+            // Sample the background once; the interactive glass controls stay above it.
+            Box(Modifier.fillMaxSize().frostedGlassSource()) {
+                AuroraBackground(scrollOffset = { mainScrollState.value.toFloat() },
+                    photo = customPhotoBitmap, showTheme = previewThemes || customPhotoBitmap != null)
+            }
             Scaffold(
                 containerColor = Color.Transparent,
-                snackbarHost = { SnackbarHost(snackbar) },
-                bottomBar = {
-                    val activeTab = when (page) {
-                        Page.PHOTOS, Page.VIDEOS, Page.AUDIO, Page.PDFS, Page.DOCS -> Page.BROWSE
-                        Page.ABOUT -> Page.SETTINGS
-                        else -> page
+                contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
+                snackbarHost = {
+                    SnackbarHost(snackbar) { data ->
+                        if (data.visuals is SavedNotice) Snackbar(containerColor = Surface2, contentColor = TextMain) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AuroraLayout.compact)) {
+                                AuroraSuccessMark()
+                                Text(data.visuals.message)
+                            }
+                        } else Snackbar(data)
                     }
-                    LiquidNavBar(selected = activeTab, onSelect = { page = it })
+                },
+                bottomBar = {
+                    StableGlassBottomBar(page = page, enabled = !busy, onPageSelected = { if (!busy) { browseForMetadata = false; page = it } })
                 }
             ) { padding ->
-                Column(
-                    Modifier.fillMaxSize().padding(padding).statusBarsPadding()
-                        .padding(horizontal = 18.dp).padding(top = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Header()
-                    if (page in LibraryPages) {
-                        // Gallery pages use lazy lists, so they must not sit inside a scrolling column.
-                        Box(Modifier.weight(1f)) {
+                AuroraContentFrame(padding) {
+                    Header(home = page == Page.HOME)
+                    AuroraPageMotion(page, Modifier.weight(1f).fillMaxWidth()) {
+                        if (page == Page.BROWSE) {
+                            browserState.SaveableStateProvider("browse") {
+                                val requests = listOf(Page.PHOTOS, Page.VIDEOS, Page.AUDIO).filter {
+                                    accessByPage[it] in setOf(MediaAccessPolicy.Access.NONE, MediaAccessPolicy.Access.SELECTED)
+                                }
+                                AdvancedBrowser(deviceMedia, libraryLoading, reloadTick,
+                                    pickingFor = if (browseForMetadata) pendingPage.label else null,
+                                    accessNeeded = requests.map { it.label },
+                                    onAccess = { label ->
+                                        if (!browseForMetadata) pendingPage = Page.VIEW
+                                        requestedCategory = requests.firstOrNull { it.label == label }
+                                    },
+                                    onRefresh = { reloadTick++ },
+                                    onPick = {
+                                        if (!browseForMetadata) pendingPage = Page.VIEW
+                                        if (pendingPage == Page.REMOVE) removeFrom = Page.BROWSE
+                                        quickFlow = false
+                                        picker.launch(arrayOf("*/*"))
+                                    }, onFile = ::openMedia)
+                            }
+                        } else if (page in LibraryPages) {
+                            // Gallery pages use lazy lists, so they must not sit inside a scrolling column.
                             LibraryPage(
-                                page = page, items = deviceMedia, loading = libraryLoading, status = libraryStatus,
-                                hasAllFiles = allFiles, onOpen = { openMedia(it) },
+                                page = page, items = deviceMedia, loading = libraryLoading,
+                                hasAllFiles = allFiles, access = accessByPage.getValue(page),
+                                onRequestAccess = { requestedCategory = page }, onAppPermissions = openAppPermissions,
+                                onOpen = { openMedia(it) },
                                 onSystemPick = {
-                                    picker.launch(
+                                    if (browseForMetadata) pendingPage = Page.VIEW
+                                    enter(Page.VIEW, true,
                                         when (page) {
                                             Page.PHOTOS -> arrayOf("image/jpeg", "image/png", "image/webp")
                                             Page.VIDEOS -> arrayOf("video/*")
@@ -609,221 +797,169 @@ private fun MetaVaultApp() {
                                 },
                                 onRefresh = { reloadTick++ }, onAllFiles = openAllFilesAccess
                             )
-                        }
-                    } else {
-                        Column(
-                            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            AnimatedContent(targetState = page, label = "page") { current ->
-                                when (current) {
-                                    Page.HOME -> HomePage(onStart = { page = Page.BROWSE })
-                                    Page.BROWSE -> BrowsePage(counts = counts, onCategory = { page = it }, onPick = { picker.launch(arrayOf("*/*")) })
-                                    Page.CLEANER -> CleanerPage(
-                                        fileName = fileName, mime = mime, hasFile = selectedUri != null,
-                                        isImage = kind == MetadataEngine.Kind.IMAGE,
-                                        convert = convert, onConvert = { convert = it }, output = output, onOutput = { output = it },
-                                        busy = busy, status = status, ready = readyBytes != null,
-                                        onChangeFile = { page = Page.BROWSE },
-                                        onClean = {
-                                            val uri = selectedUri
-                                            if (uri == null) { status = "Choose a file first." }
-                                            else if (kind == MetadataEngine.Kind.UNSUPPORTED || kind == MetadataEngine.Kind.OTHER_MEDIA) {
-                                                status = "Cleaning this format is not supported yet. Your file is unchanged."
-                                            } else {
-                                                busy = true; status = "Cleaning locally…"; readyBytes = null
-                                                scope.launch {
-                                                    runCatching {
-                                                        withContext(Dispatchers.IO) {
-                                                            val source = originalUri(context, uri)
-                                                            if (kind == MetadataEngine.Kind.IMAGE && convert) {
-                                                                val bitmap = context.contentResolver.openInputStream(source)?.use { BitmapFactory.decodeStream(it) } ?: error("Could not read this image")
-                                                                val format = when (output) {
-                                                                    "image/png" -> Bitmap.CompressFormat.PNG
-                                                                    "image/webp" -> if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
-                                                                    else -> Bitmap.CompressFormat.JPEG
-                                                                }
-                                                                val stream = ByteArrayOutputStream()
-                                                                val quality = if (format == Bitmap.CompressFormat.PNG) 100 else 96
-                                                                check(bitmap.compress(format, quality, stream)) { "Image export failed" }
-                                                                bitmap.recycle()
-                                                                val ext = when (output) { "image/png" -> "png"; "image/webp" -> "webp"; else -> "jpg" }
-                                                                Triple(stream.toByteArray(), ext, "The image was converted and re-encoded, so all embedded metadata was dropped. Pixels may change slightly.")
-                                                            } else {
-                                                                val r = MetadataEngine.clean(context, source, fileName, mime) ?: error("This format is not supported yet")
-                                                                val ext = fileName.substringAfterLast('.', "bin")
-                                                                val summary = "Removed " + r.removed + " field(s); " + r.remaining + " known field(s) still present. " + r.note
-                                                                Triple(r.bytes, ext, summary)
-                                                            }
-                                                        }
-                                                    }.onSuccess { (bytes, ext, note) ->
-                                                        readyBytes = bytes
-                                                        outBase = fileName.substringBeforeLast('.', fileName) + "-clean"
-                                                        outExt = ext
-                                                        lastAction = "Clean copy saved"
-                                                        status = "Cleaned copy prepared. Original is untouched. " + note
-                                                    }.onFailure { status = "Could not clean file: ${it.message}" }
-                                                    busy = false
-                                                }
+                        } else {
+                            Column(Modifier.fillMaxSize().verticalScroll(mainScrollState).padding(bottom = 24.dp),
+                                verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                when (page) {
+                                    Page.HOME -> HomePage(
+                                        currentName = selectedUri?.let { fileName },
+                                        onBatch = { if (!busy) batch.visible = true },
+                                        onResize = { fileTools.open(null) },
+                                        media = deviceMedia, loading = libraryLoading,
+                                        recent = (fileTools.history + history).sortedByDescending { it.recordedAt },
+                                        reloadTick = reloadTick, onCategory = { page = it }, onHistory = { page = Page.HISTORY },
+                                        onInspect = {
+                                            if (!busy) {
+                                                browseForMetadata = true
+                                                pendingPage = Page.VIEW
+                                                originPage = Page.HOME
+                                                page = Page.BROWSE
                                             }
+                                        }, onQuickClean = { if (!busy) quickPicker.launch(arrayOf("*/*")) },
+                                        onRemove = {
+                                            if (!busy) {
+                                                browseForMetadata = true
+                                                pendingPage = Page.REMOVE
+                                                removeFrom = Page.HOME
+                                                originPage = Page.HOME
+                                                page = Page.BROWSE
+                                            }
+                                        }, onEdit = { enter(Page.EDIT) },
+                                        onBrowse = { browseForMetadata = false; page = Page.BROWSE },
+                                        onResumeFile = { enter(Page.VIEW) }
+                                    )
+                                    Page.CLEANER -> CleanerDashboard(
+                                        name = selectedUri?.let { fileName }, mime = mime,
+                                        group = cleanerGroup, onGroup = { cleanerGroup = it },
+                                        onAction = { group, action ->
+                                            val target = when (action) {
+                                                BrowserAction.Edit -> Page.EDIT
+                                                BrowserAction.Remove -> Page.REMOVE
+                                                else -> Page.VIEW
+                                            }
+                                            val supported = action == BrowserAction.View || BatchFormat.resolve(fileName, mime) != null
+                                            enter(target, pick = !supported || !group.includes(fileName, mime), types = group.typesFor(action))
                                         },
-                                        extra = {
-                                            MetadataSection(
-                                                uri = selectedUri, fields = fields, inspecting = inspecting, inspectError = inspectError,
-                                                kind = kind, mime = mime,
-                                                locationMayBeHidden = Build.VERSION.SDK_INT >= 29 &&
-                                                    context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) != PackageManager.PERMISSION_GRANTED,
-                                                edits = editValues, busy = busy,
-                                                onSaveEdits = {
-                                                    val uri = selectedUri
-                                                    if (uri != null) {
-                                                        busy = true; status = "Applying edits locally…"; readyBytes = null
-                                                        scope.launch {
-                                                            runCatching {
-                                                                withContext(Dispatchers.IO) {
-                                                                    val edits = MetadataEngine.EDITABLE_IMAGE_TAGS.map { (label, tag) -> tag to editValues[label] }.toMap()
-                                                                    MetadataEngine.editImage(context, originalUri(context, uri), edits)
-                                                                }
-                                                            }.onSuccess { r ->
-                                                                readyBytes = r.bytes
-                                                                outBase = fileName.substringBeforeLast('.', fileName) + "-edited"
-                                                                outExt = fileName.substringAfterLast('.', "jpg")
-                                                                lastAction = "Edited copy saved"
-                                                                status = "Edited copy prepared. Original is untouched. " + r.note
-                                                            }.onFailure { status = "Could not edit metadata: ${it.message}" }
-                                                            busy = false
+                                        onConvert = { fileTools.open(selectedUri?.takeIf { family(fileName, mime) != FileFamily.OTHER }, converter = true) },
+                                        onBatch = { batch.visible = true }, queueTotal = batch.selected.size,
+                                        complete = batch.results.size, running = batch.running
+                                    )
+                                    Page.VIEW, Page.EDIT, Page.REMOVE, Page.SAVE -> if (selectedUri != null) key(page, selectedUri) {
+                                        val uri = selectedUri!!
+                                        AuroraTextButton(enabled = !busy, onClick = {
+                                            page = when (page) {
+                                                Page.SAVE -> preparedFrom
+                                                Page.REMOVE -> removeFrom
+                                                else -> originPage
+                                            }
+                                        }) { Text("Back") }
+                                        Text(page.label, style = MaterialTheme.typography.headlineMedium, color = TextMain)
+                                        MetadataFileInfo(uri, fileName, mime)
+                                        if (metadataJob != null) {
+                                            AuroraLoadingLabel("Preparing a copy…")
+                                            AuroraTextButton(onClick = { metadataJob?.cancel() }) { Text("Cancel preparation") }
+                                        }
+                                        if (page != Page.SAVE) AuroraTextButton(enabled = !busy, onClick = {
+                                            pendingPage = page
+                                            picker.launch(arrayOf("*/*"))
+                                        }) { Text("Change file") }
+                                        val mp4WithinLimit = if (kind == MetadataEngine.Kind.MP4) {
+                                            remember(uri) {
+                                                runCatching {
+                                                    context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
+                                                        ?.let { it in 0..MetadataEngine.MAX_BYTES } ?: false
+                                                }.getOrDefault(false)
+                                            }
+                                        } else true
+                                        val supported = kind !in setOf(MetadataEngine.Kind.OTHER_MEDIA, MetadataEngine.Kind.UNSUPPORTED) && mp4WithinLimit
+                                        if (inspecting && page != Page.SAVE) AuroraLoadingLabel("Reading metadata…")
+                                        inspectError?.let { Text(it, color = Warn) }
+                                        when (page) {
+                                            Page.VIEW -> {
+                                                if (!inspecting && inspectError == null) MetadataGroups(fields.orEmpty(), kind)
+                                                if (kind == MetadataEngine.Kind.IMAGE) {
+                                                    if (!hasLocationAccess) AuroraTextButton(onClick = { locationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) }) { Text("Allow location metadata") }
+                                                    AdvancedMetadataEntry(uri, enabled = !busy, background = { AuroraBackground({ 0f }, customPhotoBitmap, previewThemes) })
+                                                }
+                                                AuroraGlassButton("Remove Metadata", Icons.Default.CleaningServices, { enter(Page.REMOVE) },
+                                                    enabled = supported && !busy && !inspecting && inspectError == null)
+                                            }
+                                            Page.REMOVE -> {
+                                                if (kind == MetadataEngine.Kind.MP4 && !mp4WithinLimit)
+                                                    Text("This video is over the 64 MB metadata-cleaning limit. You can view available video metadata, but removal is unavailable for this file.", color = Warn)
+                                                if (!inspecting && inspectError == null) MetadataRemovalSummary(kind, fields.orEmpty())
+                                                if (status.isNotBlank()) Text(status, color = Muted)
+                                                AuroraGlassButton("Remove Metadata", Icons.Default.CleaningServices, { prepareMetadata(false) },
+                                                    enabled = supported && !busy && !inspecting && inspectError == null)
+                                            }
+                                            Page.EDIT -> {
+                                                MetadataEditor(kind, editAvailable, fields, editValues, busy)
+                                                Text(status, color = Muted)
+                                                AuroraGlassButton("Save Changes", Icons.Default.Save, { prepareMetadata(true) },
+                                                    enabled = editAvailable && !busy && !inspecting && changedMetadata(fields.orEmpty(), editValues).isNotEmpty())
+                                            }
+                                            Page.SAVE -> {
+                                                Text(status, color = Muted)
+                                                if (isImageExt(sourceFormat)) {
+                                                    Text("Output format · conversion re-encodes pixels and drops other metadata. Edited fields are reapplied.", color = Muted)
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        listOf(sourceFormat, "jpg", "png", "webp").distinctBy { it.replace("jpeg", "jpg") }.forEach { ext ->
+                                                            FilterChip(selected = ext == outExt, enabled = !busy, onClick = { selectSaveFormat(ext) }, label = { Text(ext.uppercase()) })
                                                         }
                                                     }
                                                 }
-                                            )
-                                        },
-                                        result = {
-                                            val origExt = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT).replace("jpeg", "jpg")
+                                            val origExt = sourceFormat.replace("jpeg", "jpg")
                                             ResultCard(
                                                 outBase = outBase, onOutBase = { outBase = it }, outExt = outExt,
                                                 canOverwrite = selectedUri != null && outExt.lowercase(Locale.ROOT).replace("jpeg", "jpg") == origExt,
-                                                busy = busy, onSaveNew = { saveAsNew() }, onOverwrite = { confirmOverwrite = true }
+                                                busy = busy, onSaveNew = { singleFolder.launch(null) },
+                                                onGallery = if (isImageExt(outExt) && Build.VERSION.SDK_INT >= 29) ({ saveSingleCopy(null) }) else null,
+                                                onOverwrite = { confirmOverwrite = true }
                                             )
+
+                                            }
+                                            else -> Unit
                                         }
+                                    }
+                                    Page.HISTORY -> HistoryPage(fileTools.history + history, backups, busy = busy, onRestore = { restoreBackup(it) }, onDeleteBackup = { deleteBackup(it) })
+                                    Page.SETTINGS -> SettingsPage(
+                                        allFiles = allFiles, themeName = AppearanceState.current.let { if (it.theme == CUSTOM_THEME) "Custom colour" else it.theme },
+                                        onAppearance = { page = Page.APPEARANCE },
+                                        onAbout = { page = Page.ABOUT }, onPermissions = openAllFilesAccess
                                     )
-                                    Page.HISTORY -> HistoryPage(history, backups, onRestore = { restoreBackup(it) }, onDeleteBackup = { deleteBackup(it) })
-                                    Page.SETTINGS -> SettingsPage(allFiles = allFiles, onAbout = { page = Page.ABOUT }, onPermissions = openAllFilesAccess)
+                                    Page.APPEARANCE -> AppearancePage(
+                                        photo = customPhotoBitmap, hasCustomPhoto = customPhotoUri != null,
+                                        onCustomPhoto = { backgroundPicker.launch(arrayOf("image/*")) },
+                                        onClearPhoto = { customPhotoUri = null; context.getSharedPreferences("metavault_ui", Context.MODE_PRIVATE).edit().remove("background_photo").apply() },
+                                        onMessage = { say(it) }
+                                    )
                                     Page.ABOUT -> AboutPage()
                                     else -> {}
                                 }
+                                Text(
+                                    "MetaVault is in beta. Your files stay on this device.",
+                                    color = Muted, style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp)
+                                )
                             }
-                            Text(
-                                "MetaVault is in beta. Your files stay on this device.",
-                                color = Muted, style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp)
-                            )
                         }
                     }
                 }
             }
         }
-    }
-}
-
-// ---------- Liquid bottom navigation ----------
-
-private data class NavTab(val page: Page, val icon: ImageVector)
-
-/**
- * Bottom bar with a liquid pill. When the selection changes, the pill edge in the direction of travel
- * springs ahead first and the other edge follows, so the pill stretches while it slides and then
- * squashes back into place with a small wobble.
- */
-@Composable
-private fun LiquidNavBar(selected: Page, onSelect: (Page) -> Unit) {
-    val tabs = remember {
-        listOf(
-            NavTab(Page.HOME, Icons.Default.Home),
-            NavTab(Page.BROWSE, Icons.Default.FolderOpen),
-            NavTab(Page.CLEANER, Icons.Default.AutoAwesome),
-            NavTab(Page.HISTORY, Icons.Default.History),
-            NavTab(Page.SETTINGS, Icons.Default.Settings)
-        )
-    }
-    val index = tabs.indexOfFirst { it.page == selected }.coerceAtLeast(0)
-    // Edges are measured in tab units: the pill covers [startEdge, endEdge], so a settled pill spans exactly one tab.
-    val startEdge = remember { Animatable(index.toFloat()) }
-    val endEdge = remember { Animatable(index + 1f) }
-    var previous by remember { mutableStateOf(index) }
-    LaunchedEffect(index) {
-        val movingRight = index >= previous
-        previous = index
-        val lead = spring<Float>(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium)
-        val lag = spring<Float>(dampingRatio = 0.75f, stiffness = Spring.StiffnessLow)
-        launch { startEdge.animateTo(index.toFloat(), if (movingRight) lag else lead) }
-        launch { endEdge.animateTo(index + 1f, if (movingRight) lead else lag) }
-    }
-    val pill = AccentSoft.copy(alpha = if (Pal.dark) 0.22f else 0.14f)
-
-    Column(Modifier.fillMaxWidth().background(Surface1).navigationBarsPadding()) {
-        HorizontalDivider(color = Line)
-        Box(Modifier.fillMaxWidth().height(68.dp)) {
-            Canvas(Modifier.matchParentSize()) {
-                val cell = size.width / tabs.size
-                val inset = 6.dp.toPx()
-                // The extra width while moving makes the pill slightly flatter, like a drop of liquid being stretched.
-                val stretch = ((endEdge.value - startEdge.value) - 1f).coerceIn(0f, 1f)
-                val pillHeight = (size.height - 16.dp.toPx()) * (1f - 0.10f * stretch)
-                val left = startEdge.value * cell + inset
-                val right = endEdge.value * cell - inset
-                if (right > left) {
-                    drawRoundRect(
-                        color = pill,
-                        topLeft = Offset(left, (size.height - pillHeight) / 2f),
-                        size = androidx.compose.ui.geometry.Size(right - left, pillHeight),
-                        cornerRadius = CornerRadius(pillHeight / 2f, pillHeight / 2f)
-                    )
-                }
-            }
-            Row(Modifier.matchParentSize()) {
-                tabs.forEach { tab ->
-                    LiquidNavItem(tab = tab, active = tab.page == selected, onClick = { onSelect(tab.page) })
-                }
-            }
+        // Drawn last so it covers the main screen; it uses the activity window insets (see FileToolsDialog).
+        FileToolsDialog(fileTools)
         }
     }
 }
 
 @Composable
-private fun RowScope.LiquidNavItem(tab: NavTab, active: Boolean, onClick: () -> Unit) {
-    val tint by animateColorAsState(if (active) AccentSoft else Muted, tween(220), label = "navTint")
-    val scale by animateFloatAsState(
-        if (active) 1.14f else 1f,
-        spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium),
-        label = "navScale"
-    )
-    Column(
-        Modifier.weight(1f).fillMaxHeight().selectable(
-            selected = active,
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null,
-            role = Role.Tab,
-            onClick = onClick
-        ),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Icon(
-            tab.icon, contentDescription = null, tint = tint,
-            modifier = Modifier.size(24.dp).graphicsLayer { scaleX = scale; scaleY = scale }
-        )
-        Spacer(Modifier.height(3.dp))
-        Text(tab.page.label, color = tint, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-    }
-}
-
-@Composable
-private fun BrandMark(markSize: Dp) {
+private fun BrandMark(markSize: Dp, backing: Color = Accent) {
     Canvas(Modifier.size(markSize)) {
         val s = size.minDimension
         val w = s * 0.07f
         val c = s / 2f
-        drawRoundRect(Accent, cornerRadius = CornerRadius(s * 0.29f, s * 0.29f))
+        drawRoundRect(backing, cornerRadius = CornerRadius(s * 0.29f, s * 0.29f))
         drawCircle(Color.White, radius = s * 0.25f, style = Stroke(width = w))
         drawCircle(Color.White, radius = s * 0.07f)
         drawLine(Color.White, Offset(c, s * 0.14f), Offset(c, s * 0.25f), strokeWidth = w, cap = StrokeCap.Round)
@@ -834,103 +970,91 @@ private fun BrandMark(markSize: Dp) {
 }
 
 @Composable
-private fun Header() {
+private fun Header(home: Boolean) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            BrandMark(32.dp)
+            BrandMark(32.dp, if (home) Clean else Accent)
             Spacer(Modifier.width(10.dp))
             Text("MetaVault", color = TextMain, fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 21.sp, letterSpacing = (-0.4).sp)
         }
-        Surface(color = Color.Transparent, shape = RoundedCornerShape(50), border = BorderStroke(1.dp, LineStrong)) {
-            Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(7.dp).background(Clean, RoundedCornerShape(50)))
-                Spacer(Modifier.width(8.dp))
-                Text("On device", color = Muted, style = MaterialTheme.typography.bodySmall)
-            }
-        }
+        AuroraStatusChip("On device", Clean)
     }
 }
 
-// The one memorable moment: example metadata that gets covered by redaction bars.
 @Composable
-private fun RedactionCard() {
-    val progress = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        delay(600)
-        progress.animateTo(1f, tween(durationMillis = 2200))
-    }
-    val rows = listOf(
-        "Camera" to "Pixel 8 Pro",
-        "Taken" to "9 Nov 2026, 18:42",
-        "Location" to "28.6139 N, 77.2090 E",
-        "Software" to "Snapseed 2.0",
-        "Author" to "Priya Nair"
-    )
-    Column(Modifier.fillMaxWidth().background(Paper, RoundedCornerShape(16.dp)).padding(horizontal = 18.dp, vertical = 16.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("IMG_4821.jpg", color = PaperInk, fontFamily = MonoFont, fontSize = 13.sp)
-            Text("Example data", color = PaperMuted, style = MaterialTheme.typography.bodySmall)
+private fun HomePage(
+    currentName: String?, media: List<DeviceMedia>, loading: Boolean, recent: List<HistoryEntry>,
+    reloadTick: Int, onCategory: (Page) -> Unit, onHistory: () -> Unit, onBatch: () -> Unit,
+    onResize: () -> Unit, onInspect: () -> Unit, onRemove: () -> Unit, onEdit: () -> Unit, onQuickClean: () -> Unit,
+    onBrowse: () -> Unit, onResumeFile: () -> Unit
+) {
+    val folders = remember(media) { media.mapNotNull { it.folder }.distinct().size }
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        PageHeading("Inspect your files", "Choose a file to see its metadata and available cleaning options.")
+        AuroraGlassCard {
+            HomeHeading("Privacy Dashboard")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HomeMetric("Accessible", if (loading) "…" else media.size.toString())
+                HomeMetric("Processed", recent.size.toString())
+                HomeMetric("Folders", if (loading) "…" else folders.toString())
+            }
+            Text("Indexed files and folders · processing this session", style = MaterialTheme.typography.bodySmall, color = Muted)
+            AuroraGlassButton("Batch Clean", Icons.Default.Collections, onBatch)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AuroraOutlinedButton(onClick = onQuickClean, modifier = Modifier.weight(1f)) { Text("Quick Clean") }
+                AuroraOutlinedButton(onClick = onBrowse, modifier = Modifier.weight(1f)) { Text("Browse All Files") }
+            }
         }
-        rows.forEachIndexed { index, (label, value) ->
-            HorizontalDivider(color = Color(0xFFD2D9E3), modifier = Modifier.padding(top = 12.dp))
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(label, color = PaperMuted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(84.dp))
-                Box {
-                    Text(value, color = PaperInk, fontFamily = MonoFont, fontSize = 13.sp)
-                    val fraction = (progress.value * rows.size - index).coerceIn(0f, 1f)
-                    Box(Modifier.matchParentSize()) {
-                        Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(PaperInk, RoundedCornerShape(2.dp)))
+        HomeHeading("Metadata Tools")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HomeTile("View Metadata", Icons.Default.Search) { onInspect() }
+            HomeTile("Remove Metadata", Icons.Default.CleaningServices) { onRemove() }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HomeTile("Edit Metadata", Icons.Default.Edit) { onEdit() }
+            HomeTile("Compress Files", Icons.Default.AspectRatio, onResize)
+        }
+        currentName?.let {
+            AuroraGlassCard(onClick = onResumeFile) {
+                Text("Continue with current file", color = Muted, style = MaterialTheme.typography.labelLarge)
+                Text(it, color = TextMain, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        HomeHeading("File Categories")
+        val counts = remember(media) { media.groupingBy { it.category }.eachCount() }
+        val categories = listOf(
+            Triple(Page.PHOTOS, "Images", Icons.Default.Image), Triple(Page.VIDEOS, "Videos", Icons.Default.VideoLibrary),
+            Triple(Page.AUDIO, "Audio", Icons.Default.MusicNote), Triple(Page.PDFS, "PDF", Icons.Default.PictureAsPdf),
+            Triple(Page.DOCS, "Documents", Icons.Default.Description))
+        categories.chunked(2).forEach { pair ->
+            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                pair.forEach { (target, label, icon) ->
+                    AuroraGlassCard(Modifier.weight(1f).fillMaxHeight(), onClick = { onCategory(target) }) {
+                        AuroraIconContainer(icon)
+                        Text(label, style = MaterialTheme.typography.titleMedium, color = TextMain)
+                        Text(when (target) {
+                            Page.PHOTOS -> "JPEG · PNG · WebP"
+                            Page.VIDEOS -> "MP4 tags · video details"
+                            Page.AUDIO -> "MP3 tags · audio details"
+                            Page.PDFS -> "Document Info · XMP"
+                            else -> "DOCX · XLSX · PPTX"
+                        }, style = MaterialTheme.typography.bodySmall, color = Muted)
+                        Text(if (loading) "Loading…" else "${counts[categoryKey(target)] ?: 0} accessible", color = AccentSoft)
                     }
                 }
             }
         }
-        Text("What MetaVault removes from your copy.", color = PaperMuted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 14.dp))
-    }
-}
-
-// Home has one job: explain the idea and send people to pick a file. The tabs below do the rest.
-@Composable
-private fun HomePage(onStart: () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Share the photo, not where you took it.", color = TextMain, style = MaterialTheme.typography.headlineLarge)
-            Text("Photos quietly record the location, time and device behind them. MetaVault shows that data, lets you edit or remove it, and saves a copy. Everything happens on your device.", color = Muted, style = MaterialTheme.typography.bodyLarge)
-        }
-        RedactionCard()
-        PrimaryButton("Choose a file", Icons.Default.FolderOpen, onStart)
-    }
-}
-
-// Browse is the single place to start picking a file: one card per category, plus the system picker.
-@Composable
-private fun BrowsePage(counts: Map<String, Int>, onCategory: (Page) -> Unit, onPick: () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        PageHeading("Browse", "Open a category to see your files inside MetaVault.")
-        val items = listOf(
-            Pair(Page.PHOTOS, Icons.Default.Image),
-            Pair(Page.VIDEOS, Icons.Default.VideoLibrary),
-            Pair(Page.AUDIO, Icons.Default.MusicNote),
-            Pair(Page.PDFS, Icons.Default.PictureAsPdf),
-            Pair(Page.DOCS, Icons.Default.Description)
-        )
-        items.chunked(2).forEach { rowItems ->
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                rowItems.forEach { (target, icon) ->
-                    val (support, supported) = supportShort(target)
-                    VaultCard(Modifier.weight(1f).clickable { onCategory(target) }) {
-                        Icon(icon, null, tint = AccentSoft, modifier = Modifier.size(24.dp))
-                        Text(target.label, color = TextMain, style = MaterialTheme.typography.titleMedium)
-                        Text((counts[categoryKey(target)] ?: 0).toString() + " files", color = Muted, style = MaterialTheme.typography.bodySmall)
-                        Text(support, color = if (supported) Clean else Muted, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                if (rowItems.size == 1) Spacer(Modifier.weight(1f))
+        HomeStorage(reloadTick, recent.size)
+        AuroraGlassCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Recent Processing", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = TextMain)
+                AuroraTextButton(onClick = onHistory) { Text("View All") }
             }
-        }
-        VaultCard {
-            Text("Somewhere else?", color = TextMain, style = MaterialTheme.typography.titleMedium)
-            Text("Use Android's file picker for anything that is not listed above.", color = Muted, style = MaterialTheme.typography.bodySmall)
-            SecondaryButton("Open file picker", Icons.Default.FolderOpen, onPick)
+            if (recent.isEmpty()) Text("Files you process this session will appear here.", color = Muted)
+            recent.take(3).forEach {
+                Text(it.name, color = TextMain, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(it.detail, color = Muted, style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }
@@ -938,9 +1062,12 @@ private fun BrowsePage(counts: Map<String, Int>, onCategory: (Page) -> Unit, onP
 // ---------- Library (in-app gallery) ----------
 
 @Composable
-private fun Thumb(uri: Uri, size: Int, modifier: Modifier, fallback: ImageVector) {
+internal fun Thumb(uri: Uri, size: Int, modifier: Modifier, fallback: ImageVector, modified: Long? = null) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val bitmap by produceState<Bitmap?>(null, uri) { value = withContext(Dispatchers.IO) { loadThumb(context, uri, size) } }
+    var bitmap by remember(uri, size, modified) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(uri, size, modified) {
+        bitmap = thumbnailSlots.withPermit { withContext(Dispatchers.IO) { loadThumb(context, uri, size, modified) } }
+    }
     Box(modifier.background(Surface2), contentAlignment = Alignment.Center) {
         val b = bitmap
         if (b != null) Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -950,30 +1077,77 @@ private fun Thumb(uri: Uri, size: Int, modifier: Modifier, fallback: ImageVector
 
 @Composable
 private fun LibraryPage(
-    page: Page, items: List<DeviceMedia>, loading: Boolean, status: String, hasAllFiles: Boolean,
+    page: Page, items: List<DeviceMedia>, loading: Boolean, hasAllFiles: Boolean,
+    access: MediaAccessPolicy.Access, onRequestAccess: () -> Unit, onAppPermissions: () -> Unit,
     onOpen: (DeviceMedia) -> Unit, onSystemPick: () -> Unit, onRefresh: () -> Unit, onAllFiles: () -> Unit
 ) {
     val category = categoryKey(page)
-    val list = remember(items, category) { items.filter { it.category == category } }
+    var query by rememberSaveable(category) { mutableStateOf("") }
+    var order by rememberSaveable(category) { mutableStateOf("Newest first") }
+    var choosingOrder by remember(category) { mutableStateOf(false) }
+    val files = remember(items, category) { items.filter { it.category == category } }
+    val list = remember(files, query, order) {
+        val matches = files.filter { it.name.contains(query.trim(), ignoreCase = true) }
+        val byName = compareBy<DeviceMedia, String>(String.CASE_INSENSITIVE_ORDER) { it.name }.thenBy { it.uri.toString() }
+        when (order) {
+            "Name A–Z" -> matches.sortedWith(byName)
+            "Largest first" -> matches.sortedWith(compareByDescending<DeviceMedia> { it.size }.then(byName))
+            else -> matches.sortedWith(compareByDescending<DeviceMedia> { it.modified }.then(byName))
+        }
+    }
     val icon = when (category) { "Photo" -> Icons.Default.Image; "Video" -> Icons.Default.VideoLibrary; "Audio" -> Icons.Default.MusicNote; "PDF" -> Icons.Default.PictureAsPdf; else -> Icons.Default.Description }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val emptyScroll = if (list.isEmpty()) Modifier.verticalScroll(rememberScrollState()) else Modifier
+    Column(Modifier.fillMaxSize().then(emptyScroll), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
             Box(Modifier.weight(1f)) { PageHeading(page.label, list.size.toString() + " files · " + supportShort(page).first) }
-            TextButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text("Refresh") }
+            AuroraTextButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text("Refresh") }
+        }
+        if (files.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(query, { query = it }, Modifier.weight(1f),
+                    label = { Text("Search filenames") }, singleLine = true)
+                Box {
+                    AuroraTextButton(onClick = { choosingOrder = true }) { Text(order) }
+                    DropdownMenu(choosingOrder, { choosingOrder = false }) {
+                        listOf("Newest first", "Name A–Z", "Largest first").forEach { option ->
+                            DropdownMenuItem(text = { Text(option) }, onClick = { order = option; choosingOrder = false })
+                        }
+                    }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AuroraOutlinedButton(onClick = onSystemPick) { Text("File picker") }
+            if (access == MediaAccessPolicy.Access.NONE || access == MediaAccessPolicy.Access.SELECTED) {
+                AuroraOutlinedButton(onClick = onRequestAccess) {
+                    Text(if (access == MediaAccessPolicy.Access.SELECTED) "Manage access" else "Allow access")
+                }
+            }
+        }
+        if (access == MediaAccessPolicy.Access.SELECTED) {
+            Text("Only your selected photos/videos are accessible. Manage access to select more.", color = Muted, style = MaterialTheme.typography.bodySmall)
+        } else if (access == MediaAccessPolicy.Access.NONE) {
+            Text("Library access is not granted. Choose Allow access or pick an individual file.", color = Muted, style = MaterialTheme.typography.bodySmall)
+            AuroraTextButton(onClick = onAppPermissions) { Text("App permission settings") }
         }
         when {
-            loading && list.isEmpty() -> VaultCard { Text("Loading…", color = Muted, style = MaterialTheme.typography.bodySmall) }
-            list.isEmpty() -> VaultCard {
+            loading && list.isEmpty() -> AuroraGlassCard { AuroraLoadingLabel("Loading files…") }
+            files.isNotEmpty() && list.isEmpty() -> AuroraGlassCard {
+                Text("No matching filenames", color = TextMain)
+                AuroraTextButton(onClick = { query = "" }) { Text("Clear search") }
+            }
+            list.isEmpty() -> AuroraGlassCard {
+                Icon(icon, null, tint = AccentSoft)
                 Text("No files to show", color = TextMain, style = MaterialTheme.typography.titleMedium)
-                Text(status, color = Muted, style = MaterialTheme.typography.bodySmall)
-                if (!hasAllFiles && (category == "PDF" || category == "Document")) {
-                    Text("Android only lists PDF and Office files when all-files access is allowed.", color = Muted, style = MaterialTheme.typography.bodySmall)
-                    PrimaryButton("Allow all-files access", Icons.Default.Security, onAllFiles)
+                Text(if (access == MediaAccessPolicy.Access.FULL) "No accessible files in this category. Try Refresh or the file picker." else "Files you allow MetaVault to access will appear here.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                if (Build.VERSION.SDK_INT >= 30 && !hasAllFiles && (category == "PDF" || category == "Document")) {
+                    Text("Use the file picker without extra permissions. Optional all-files access can list documents on supported Android versions.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    AuroraGlassButton("Allow all-files access", Icons.Default.Security, onAllFiles)
                 }
-                SecondaryButton("Use file picker", Icons.Default.FolderOpen, onSystemPick)
+                AuroraGlassButton("Use file picker", Icons.Default.FolderOpen, onSystemPick, primary = false)
             }
             category == "Photo" || category == "Video" -> LazyVerticalGrid(
-                columns = GridCells.Fixed(3), modifier = Modifier.weight(1f),
+                columns = GridCells.Adaptive(104.dp), modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(bottom = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -981,7 +1155,9 @@ private fun LibraryPage(
                     Box(
                         Modifier.aspectRatio(1f).clip(RoundedCornerShape(12.dp))
                             .border(1.dp, Line, RoundedCornerShape(12.dp))
-                            .clickable { onOpen(item) }
+                            .clickable(role = androidx.compose.ui.semantics.Role.Button,
+                                onClickLabel = "Open ${item.name}", onClick = { onOpen(item) })
+                            .semantics { contentDescription = item.name }
                     ) {
                         Thumb(item.uri, 256, Modifier.fillMaxSize(), icon)
                         if (category == "Video") {
@@ -992,12 +1168,12 @@ private fun LibraryPage(
             }
             else -> LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(list, key = { it.uri.toString() }) { item ->
-                    VaultCard(Modifier.clickable { onOpen(item) }) {
+                    AuroraGlassCard(onClick = { onOpen(item) }) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(icon, null, tint = AccentSoft)
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(item.name, color = TextMain, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(item.name, color = TextMain, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Text(item.mime, color = Muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Icon(Icons.Default.ChevronRight, null, tint = Muted)
@@ -1009,136 +1185,10 @@ private fun LibraryPage(
     }
 }
 
-// ---------- Cleaner ----------
-
-@Composable
-private fun MetadataSection(
-    uri: Uri?, fields: List<MetaField>?, inspecting: Boolean, inspectError: String?,
-    kind: MetadataEngine.Kind, mime: String, locationMayBeHidden: Boolean,
-    edits: MutableMap<String, String>, busy: Boolean, onSaveEdits: () -> Unit
-) {
-    if (uri == null) return
-    if (kind == MetadataEngine.Kind.IMAGE || mime.startsWith("video/")) {
-        Thumb(uri, 720, Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(16.dp)), Icons.Default.Image)
-    }
-    VaultCard {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Metadata in this file", color = TextMain, style = MaterialTheme.typography.titleMedium)
-            val sensitiveCount = fields?.count { it.sensitive } ?: 0
-            if (sensitiveCount > 0 && !inspecting) {
-                Text("$sensitiveCount sensitive " + (if (sensitiveCount == 1) "item" else "items"), color = Warn, style = MaterialTheme.typography.labelMedium)
-            }
-        }
-        when {
-            inspecting -> Text("Reading metadata…", color = Muted, style = MaterialTheme.typography.bodySmall)
-            inspectError != null -> Text(inspectError, color = Muted, style = MaterialTheme.typography.bodySmall)
-            kind == MetadataEngine.Kind.UNSUPPORTED -> Text("Viewing metadata is not supported for this format yet.", color = Muted, style = MaterialTheme.typography.bodySmall)
-            fields == null -> Text("No metadata loaded.", color = Muted, style = MaterialTheme.typography.bodySmall)
-            fields.isEmpty() -> Text("No metadata found in the fields MetaVault can read.", color = Muted, style = MaterialTheme.typography.bodySmall)
-            else -> fields.forEachIndexed { index, f ->
-                if (index > 0) HorizontalDivider(color = Line)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(Modifier.weight(0.4f), verticalAlignment = Alignment.CenterVertically) {
-                        if (f.sensitive) {
-                            Icon(Icons.Default.Warning, "Sensitive", tint = Warn, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(5.dp))
-                        }
-                        Text(f.key, color = if (f.sensitive) Warn else Muted, style = MaterialTheme.typography.bodySmall)
-                    }
-                    Text(f.value, color = if (f.sensitive) Warn else TextMain, fontFamily = MonoFont, fontSize = 12.sp, modifier = Modifier.weight(0.6f))
-                }
-            }
-        }
-        if (fields?.any { it.key == SensitiveScan.IP_KEY } == true) {
-            Text("Photos don\u2019t normally store an IP address. MetaVault flags text that looks like one.", color = Muted, style = MaterialTheme.typography.bodySmall)
-        }
-        if (kind == MetadataEngine.Kind.IMAGE && locationMayBeHidden) {
-            Text("Android may hide GPS location here until media-location access is allowed for MetaVault.", color = Warn, style = MaterialTheme.typography.bodySmall)
-        }
-    }
-    if (kind == MetadataEngine.Kind.IMAGE && fields != null && inspectError == null) {
-        VaultCard {
-            Text("Edit image metadata", color = TextMain, style = MaterialTheme.typography.titleMedium)
-            MetadataEngine.EDITABLE_IMAGE_TAGS.keys.forEach { label ->
-                OutlinedTextField(
-                    value = edits[label] ?: "", onValueChange = { edits[label] = it },
-                    label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth()
-                )
-            }
-            Text("Date format: 2026:11:11 14:30:00. An empty field removes that tag.", color = Muted, style = MaterialTheme.typography.bodySmall)
-            SecondaryButton(if (busy) "Working…" else "Apply edits to a copy", Icons.Default.Edit) { if (!busy) onSaveEdits() }
-        }
-    }
-}
-
-@Composable
-private fun CleanerPage(
-    fileName: String, mime: String, hasFile: Boolean, isImage: Boolean,
-    convert: Boolean, onConvert: (Boolean) -> Unit, output: String, onOutput: (String) -> Unit,
-    busy: Boolean, status: String, ready: Boolean,
-    onChangeFile: () -> Unit, onClean: () -> Unit,
-    extra: @Composable () -> Unit,
-    result: @Composable () -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        PageHeading("Cleaner", "Review what is inside a file, then save a clean copy.")
-        if (!hasFile) {
-            VaultCard {
-                Icon(Icons.Default.AutoAwesome, null, tint = AccentSoft, modifier = Modifier.size(30.dp))
-                Text("No file selected", color = TextMain, style = MaterialTheme.typography.titleMedium)
-                Text("Pick a photo, MP3 or Office file from Browse to get started.", color = Muted, style = MaterialTheme.typography.bodySmall)
-                PrimaryButton("Choose a file", Icons.Default.FolderOpen, onChangeFile)
-            }
-            return@Column
-        }
-        VaultCard {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.InsertDriveFile, null, tint = AccentSoft, modifier = Modifier.size(30.dp))
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(fileName, color = TextMain, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(mime, color = Muted, style = MaterialTheme.typography.bodySmall)
-                }
-                TextButton(onClick = onChangeFile) { Text("Change") }
-            }
-        }
-        extra()
-        if (isImage) {
-            VaultCard {
-                SettingRow("Convert to another format", "Re-encodes the image, so pixels may change slightly", convert, onConvert)
-                if (convert) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("JPG" to "image/jpeg", "PNG" to "image/png", "WEBP" to "image/webp").forEach { (label, value) ->
-                            FilterChip(
-                                selected = output == value, onClick = { onOutput(value) }, label = { Text(label) },
-                                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = AccentTint, selectedLabelColor = TextMain)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        Button(
-            onClick = onClean, enabled = !busy,
-            modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = Accent, contentColor = Color.White,
-                disabledContainerColor = Accent.copy(alpha = 0.45f), disabledContentColor = Color.White.copy(alpha = 0.75f)
-            )
-        ) {
-            if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp) else Icon(Icons.Default.AutoAwesome, null)
-            Spacer(Modifier.width(9.dp))
-            Text(if (busy) "Working…" else "Remove metadata", fontFamily = DisplayFont, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-        }
-        AnimatedVisibility(ready) { result() }
-        Text(status, color = if (ready) Clean else Muted, style = MaterialTheme.typography.bodySmall)
-    }
-}
-
 @Composable
 private fun ResultCard(
     outBase: String, onOutBase: (String) -> Unit, outExt: String, canOverwrite: Boolean,
-    busy: Boolean, onSaveNew: () -> Unit, onOverwrite: () -> Unit
+    busy: Boolean, onSaveNew: () -> Unit, onGallery: (() -> Unit)?, onOverwrite: () -> Unit
 ) {
     Column(
         Modifier.fillMaxWidth()
@@ -1155,23 +1205,25 @@ private fun ResultCard(
                 Text("Name it, then choose how to save.", color = Muted, style = MaterialTheme.typography.bodySmall)
             }
         }
-        OutlinedTextField(
-            value = outBase, onValueChange = onOutBase, label = { Text("File name") },
-            suffix = { Text("." + outExt) }, singleLine = true, modifier = Modifier.fillMaxWidth()
-        )
-        PrimaryButton(if (busy) "Working…" else "Save as new file", Icons.Default.Download, { if (!busy) onSaveNew() }, container = Clean, content = OnClean)
-        OutlinedButton(
+        ExportNameField(outBase, onOutBase, outExt, "File name", enabled = !busy)
+        AuroraTextButton(onClick = { onOutBase(cleanStem(outBase)) }, enabled = !busy && validStem(outBase)) { Text("Add _clean") }
+        Button(onClick = onSaveNew, enabled = !busy && validStem(outBase), modifier = Modifier.fillMaxWidth()) {
+            Text(if (isImageExt(outExt)) "Save as new image in folder" else "Save as new file in folder")
+        }
+        if (onGallery != null) AuroraOutlinedButton(onClick = onGallery, enabled = !busy && validStem(outBase),
+            modifier = Modifier.fillMaxWidth()) { Text("Save to Pictures/MetaVault") }
+        AuroraOutlinedButton(
             onClick = onOverwrite, enabled = canOverwrite && !busy,
-            modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = AuroraLayout.actionHeight), shape = AuroraLayout.buttonShape,
             border = BorderStroke(1.dp, if (canOverwrite) Warn else LineStrong),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = Warn, disabledContentColor = Muted)
         ) {
             Icon(Icons.Default.Warning, null)
             Spacer(Modifier.width(9.dp))
-            Text("Overwrite original", fontFamily = DisplayFont, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text("Overwrite original", style = MaterialTheme.typography.labelLarge)
         }
         Text(
-            if (canOverwrite) "Save as new keeps your original untouched (images go to Pictures/MetaVault). Overwrite replaces it after storing a backup you can restore from History."
+            if (canOverwrite) "Choose a folder to save a copy. For an existing name, choose Overwrite, Rename or Skip. Replacements are backed up in History."
             else "Overwrite is unavailable because the output format differs from the original.",
             color = Muted, style = MaterialTheme.typography.bodySmall
         )
@@ -1181,19 +1233,19 @@ private fun ResultCard(
 // ---------- History, Settings, About ----------
 
 @Composable
-private fun HistoryPage(history: List<HistoryEntry>, backups: List<BackupEntry>, onRestore: (BackupEntry) -> Unit, onDeleteBackup: (BackupEntry) -> Unit) {
+private fun HistoryPage(history: List<HistoryEntry>, backups: List<BackupEntry>, busy: Boolean, onRestore: (BackupEntry) -> Unit, onDeleteBackup: (BackupEntry) -> Unit) {
     val dateFormat = remember { SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()) }
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         PageHeading("History", "Exports from this session, and backups of originals you overwrote.")
         if (history.isEmpty() && backups.isEmpty()) {
-            VaultCard {
+            AuroraGlassCard {
                 Icon(Icons.Default.History, null, tint = AccentSoft, modifier = Modifier.size(32.dp))
                 Text("Nothing here yet", color = TextMain, style = MaterialTheme.typography.titleMedium)
                 Text("Saved copies will appear here. The export list is kept in memory for this session only.", color = Muted, style = MaterialTheme.typography.bodySmall)
             }
         }
         history.forEach {
-            VaultCard {
+            AuroraGlassCard {
                 Text(it.name, color = TextMain, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
                 Text(it.detail, color = Muted, style = MaterialTheme.typography.bodySmall)
             }
@@ -1201,12 +1253,12 @@ private fun HistoryPage(history: List<HistoryEntry>, backups: List<BackupEntry>,
         if (backups.isNotEmpty()) {
             Text("Backups", color = TextMain, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 6.dp))
             backups.forEach { b ->
-                VaultCard {
+                AuroraGlassCard {
                     Text(b.name, color = TextMain, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(dateFormat.format(Date(b.time)), color = Muted, style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { onRestore(b) }, modifier = Modifier.weight(1f), border = BorderStroke(1.dp, LineStrong)) { Text("Restore") }
-                        OutlinedButton(onClick = { onDeleteBackup(b) }, modifier = Modifier.weight(1f), border = BorderStroke(1.dp, LineStrong)) { Text("Delete") }
+                        AuroraOutlinedButton(onClick = { onRestore(b) }, enabled = !busy, modifier = Modifier.weight(1f), border = BorderStroke(1.dp, LineStrong)) { Text("Restore") }
+                        AuroraOutlinedButton(onClick = { onDeleteBackup(b) }, enabled = !busy, modifier = Modifier.weight(1f), border = BorderStroke(1.dp, LineStrong)) { Text("Delete") }
                     }
                 }
             }
@@ -1216,10 +1268,15 @@ private fun HistoryPage(history: List<HistoryEntry>, backups: List<BackupEntry>,
 }
 
 @Composable
-private fun SettingsPage(allFiles: Boolean, onAbout: () -> Unit, onPermissions: () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        PageHeading("Settings", "Access and information.")
-        VaultCard {
+private fun SettingsPage(
+    allFiles: Boolean, themeName: String, onAppearance: () -> Unit, onAbout: () -> Unit, onPermissions: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        PageHeading("Settings", "Personalise your MetaVault experience.")
+        AuroraGlassCard {
+            SettingsAction("Theme & appearance", "$themeName · gradients, colours, motion and wallpaper", Icons.Default.Palette, onAppearance)
+        }
+        AuroraGlassCard {
             SettingsAction(
                 "All-files access",
                 if (allFiles) "Allowed. PDF and Office files are listed in Browse." else "Not allowed. Needed only to list PDF and Office files.",
@@ -1235,15 +1292,15 @@ private fun SettingsPage(allFiles: Boolean, onAbout: () -> Unit, onPermissions: 
 private fun AboutPage() {
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         PageHeading("About MetaVault", "A private workspace for cleaner file sharing.")
-        VaultCard {
+        AuroraGlassCard {
             BrandMark(48.dp)
             Text("MetaVault", color = TextMain, style = MaterialTheme.typography.headlineMedium)
             Text("Files can carry hidden details such as capture time, device, location and author names. MetaVault shows what is inside, lets you edit image fields, and saves a cleaner copy. All processing happens on your device and nothing is uploaded.", color = Muted, style = MaterialTheme.typography.bodyMedium)
         }
-        VaultCard {
+        AuroraGlassCard {
             InfoBullet("Originals stay safe", "Results are saved as a new file. Overwriting needs your confirmation and keeps a restorable backup.")
-            InfoBullet("What can be cleaned", "JPG, PNG and WEBP images, MP3 audio, and DOCX, XLSX and PPTX documents.")
-            InfoBullet("What cannot yet", "Video, other audio formats and PDF can be viewed or are unsupported, but are not cleaned in this build. XMP and IPTC blocks inside images are not covered yet.")
+            InfoBullet("What can be cleaned", "JPG, PNG and WEBP images, PDF document-level Info/XMP, MP3 audio, and DOCX, XLSX and PPTX documents.")
+            InfoBullet("What cannot yet", "Video and non-MP3 audio cleaning are unsupported. PDF cleaning covers document Info and catalog XMP only, not embedded objects, signatures, history or hidden document content. Images cover supported metadata blocks, not invisible pixel watermarks.")
         }
         Text("Android beta. Features are being developed incrementally.", color = Muted, style = MaterialTheme.typography.bodySmall)
     }
@@ -1252,7 +1309,7 @@ private fun AboutPage() {
 // ---------- Shared pieces ----------
 
 @Composable
-private fun PageHeading(title: String, subtitle: String) {
+internal fun PageHeading(title: String, subtitle: String) {
     Column(Modifier.padding(top = 8.dp, bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(title, color = TextMain, style = MaterialTheme.typography.headlineMedium)
         Text(subtitle, color = Muted, style = MaterialTheme.typography.bodyMedium)
@@ -1260,42 +1317,172 @@ private fun PageHeading(title: String, subtitle: String) {
 }
 
 @Composable
-private fun VaultCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        modifier.fillMaxWidth()
-            .background(Surface1, RoundedCornerShape(18.dp))
-            .border(1.dp, Line, RoundedCornerShape(18.dp))
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp), content = content
-    )
-}
-
-@Composable
-private fun PrimaryButton(
-    label: String, icon: ImageVector, onClick: () -> Unit,
-    container: Color = Accent, content: Color = Color.White
-) {
-    Button(
-        onClick = onClick, modifier = Modifier.fillMaxWidth().height(52.dp),
-        shape = RoundedCornerShape(12.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = content, disabledContentColor = content)
-    ) {
-        Icon(icon, null)
-        Spacer(Modifier.width(9.dp))
-        Text(label, fontFamily = DisplayFont, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+private fun StableGlassBottomBar(page: Page, enabled: Boolean, onPageSelected: (Page) -> Unit) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    val shape = AuroraLayout.pill
+    val activeTab = when (page) {
+        Page.VIEW, Page.REMOVE, Page.EDIT, Page.SAVE -> Page.CLEANER
+        Page.PHOTOS, Page.VIDEOS, Page.AUDIO, Page.PDFS, Page.DOCS -> Page.BROWSE
+        Page.ABOUT, Page.APPEARANCE -> Page.SETTINGS
+        else -> page
     }
-}
-
-@Composable
-private fun SecondaryButton(label: String, icon: ImageVector, onClick: () -> Unit) {
-    OutlinedButton(
-        onClick = onClick, modifier = Modifier.fillMaxWidth().height(52.dp),
-        shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, LineStrong),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = TextMain)
-    ) {
-        Icon(icon, null)
-        Spacer(Modifier.width(9.dp))
-        Text(label, fontFamily = DisplayFont, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+    val tabs = remember { listOf(Page.HOME, Page.BROWSE, Page.CLEANER, Page.HISTORY, Page.SETTINGS) }
+    val selectedIndex = tabs.indexOf(activeTab).coerceAtLeast(0)
+    val motionEnabled = LocalMotionEnabled.current
+    val startEdge = remember { Animatable(selectedIndex.toFloat()) }
+    val endEdge = remember { Animatable(selectedIndex + 1f) }
+    // The pointer writes these values directly. Only the indicator's draw pass observes moves.
+    var finger by remember { mutableFloatStateOf(Float.NaN) }
+    var stretch by remember { mutableFloatStateOf(0f) }
+    var release by remember { mutableIntStateOf(0) }
+    var dragging by remember { mutableStateOf(false) }
+    val selectTab by rememberUpdatedState<(Page) -> Unit> { item ->
+        if (enabled) {
+            if (page != item) view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+            onPageSelected(item)
+        }
+    }
+    LaunchedEffect(selectedIndex, motionEnabled, release) {
+        if (dragging) return@LaunchedEffect
+        if (!finger.isNaN()) {
+            val position = finger
+            startEdge.snapTo(position - stretch)
+            endEdge.snapTo(position + 1f + stretch)
+            if (!dragging) finger = Float.NaN
+        }
+        val target = selectedIndex.toFloat()
+        if (!motionEnabled) {
+            startEdge.snapTo(target)
+            endEdge.snapTo(target + 1f)
+        } else {
+            val right = target >= startEdge.value
+            val lead = spring<Float>(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium)
+            val lag = spring<Float>(dampingRatio = 0.82f, stiffness = 500f)
+            launch { startEdge.animateTo(target, if (right) lag else lead) }
+            launch { endEdge.animateTo(target + 1f, if (right) lead else lag) }
+        }
+    }
+    Box(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(
+        WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)), contentAlignment = Alignment.Center) {
+        BoxWithConstraints(Modifier.widthIn(max = AuroraLayout.barMaxWidth).fillMaxWidth()
+            .padding(horizontal = AuroraLayout.padding, vertical = AuroraLayout.small)
+            .frostedGlassSurface(shape).auroraGlass(shape).padding(AuroraLayout.small)) {
+            val tabWidth = (maxWidth / tabs.size).coerceAtLeast(AuroraLayout.touchTarget)
+            val tooNarrow = maxWidth < AuroraLayout.touchTarget * tabs.size
+            val overflow = if (tooNarrow)
+                Modifier.horizontalScroll(rememberScrollState()) else Modifier
+            Box(overflow) {
+                // On a very narrow window dragging scrolls the tab strip to reveal hidden tabs.
+                val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == LayoutDirection.Rtl
+                val swipe = if (!enabled || tooNarrow) Modifier else Modifier.pointerInput(page, motionEnabled, rtl) {
+                    fun position(x: Float): Float {
+                        val logicalX = if (rtl) size.width - x else x
+                        return (logicalX / size.width * tabs.size - 0.5f).coerceIn(0f, tabs.lastIndex.toFloat())
+                    }
+                    try {
+                        detectHorizontalDragGestures(
+                            onDragStart = { down ->
+                                dragging = true
+                                finger = position(down.x)
+                                stretch = 0f
+                            },
+                            onDragEnd = {
+                                dragging = false
+                                val target = finger.roundToInt()
+                                release++
+                                if (target != selectedIndex) selectTab(tabs[target])
+                            },
+                            onDragCancel = { dragging = false; release++ }
+                        ) { change, delta ->
+                            change.consume()
+                            finger = position(change.position.x)
+                            stretch = if (motionEnabled) (abs(delta) * tabs.size / size.width * 0.28f).coerceAtMost(0.12f) else 0f
+                        }
+                    } finally {
+                        if (dragging) {
+                            dragging = false
+                            release++
+                        }
+                    }
+                }
+                Box(Modifier.width(tabWidth * tabs.size).then(swipe)) {
+                    val premiumLiquid = LocalFrostedGlass.current != null
+                    val pillFill = remember(premiumLiquid) { Brush.verticalGradient(
+                        0f to Color.White.copy(alpha = if (premiumLiquid) 0.50f else 0.44f),
+                        0.42f to Color.White.copy(alpha = if (premiumLiquid) 0.15f else 0.17f),
+                        1f to Color.White.copy(alpha = if (premiumLiquid) 0.30f else 0.28f)
+                    ) }
+                    Canvas(Modifier.matchParentSize().graphicsLayer()) {
+                        val cell = size.width / tabs.size
+                        val inset = 2.dp.toPx()
+                        val start = if (finger.isNaN()) startEdge.value else finger - stretch
+                        val end = if (finger.isNaN()) endEdge.value else finger + 1f + stretch
+                        val elongation = (end - start - 1f).coerceIn(0f, 1f)
+                        val pillHeight = (size.height - 4.dp.toPx()) * (1f - 0.13f * elongation)
+                        val left = (if (rtl) tabs.size - end else start).coerceAtLeast(0f) * cell + inset
+                        val right = (if (rtl) tabs.size - start else end).coerceAtMost(tabs.size.toFloat()) * cell - inset
+                        if (right > left) {
+                            val top = (size.height - pillHeight) / 2f
+                            val pillSize = androidx.compose.ui.geometry.Size(right - left, pillHeight)
+                            val pillCorner = CornerRadius(pillHeight / 2f, pillHeight / 2f)
+                            // Strong enough to remain visible over the Aurora backdrop; the two
+                            // independently animated edges create the liquid stretch and recoil.
+                            translate(left, top) {
+                                drawRoundRect(brush = pillFill, size = pillSize, cornerRadius = pillCorner)
+                            }
+                            drawRoundRect(
+                                color = Color.White.copy(alpha = 0.68f),
+                                topLeft = Offset(left, top), size = pillSize,
+                                cornerRadius = pillCorner,
+                                style = Stroke(width = 1.dp.toPx())
+                            )
+                            drawRoundRect(
+                                color = Color.White.copy(alpha = 0.20f),
+                                topLeft = Offset(left + pillHeight / 2f, top + 2.dp.toPx()),
+                                size = androidx.compose.ui.geometry.Size(
+                                    (right - left - pillHeight).coerceAtLeast(0f), 1.dp.toPx()),
+                                cornerRadius = CornerRadius(2.dp.toPx())
+                            )
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth().selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
+                        tabs.forEach { item ->
+                            val icon = when (item) {
+                                Page.HOME -> Icons.Default.Home
+                                Page.BROWSE -> Icons.Default.FolderOpen
+                                Page.CLEANER -> Icons.Default.AutoAwesome
+                                Page.HISTORY -> Icons.Default.History
+                                else -> Icons.Default.Settings
+                            }
+                            val selected = activeTab == item
+                            Column(Modifier.weight(1f).heightIn(min = AuroraLayout.touchTarget).clip(AuroraLayout.buttonShape)
+                                .selectable(selected, enabled = enabled, role = androidx.compose.ui.semantics.Role.Tab) {
+                                    selectTab(item)
+                                },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center) {
+                                val tint by androidx.compose.animation.animateColorAsState(
+                                    if (selected) TextMain else Muted,
+                                    animationSpec = tween(if (motionEnabled) 220 else 0),
+                                    label = "liquid-nav-tint")
+                                val iconScale by androidx.compose.animation.core.animateFloatAsState(
+                                    targetValue = if (selected) 1.17f else 1f,
+                                    animationSpec = if (motionEnabled)
+                                        androidx.compose.animation.core.spring(
+                                            dampingRatio = 0.55f,
+                                            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium)
+                                    else androidx.compose.animation.core.snap(),
+                                    label = "liquid-nav-icon-scale")
+                                Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp)
+                                    .graphicsLayer { scaleX = iconScale; scaleY = iconScale })
+                                Text(item.label, color = if (selected) AccentSoft else Muted,
+                                    style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1308,8 +1495,10 @@ private fun InfoBullet(title: String, detail: String) {
 }
 
 @Composable
-private fun SettingsAction(title: String, detail: String, icon: ImageVector, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable { onClick() }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+internal fun SettingsAction(title: String, detail: String, icon: ImageVector, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
+        .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = title, onClick = onClick)
+        .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = AccentSoft)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -1321,7 +1510,7 @@ private fun SettingsAction(title: String, detail: String, icon: ImageVector, onC
 }
 
 @Composable
-private fun SettingRow(title: String, subtitle: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
+internal fun SettingRow(title: String, subtitle: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, color = TextMain, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
@@ -1331,7 +1520,7 @@ private fun SettingRow(title: String, subtitle: String, checked: Boolean, onChec
             checked = checked, onCheckedChange = onChecked,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White, checkedTrackColor = Accent,
-                uncheckedThumbColor = Color.White, uncheckedTrackColor = LineStrong,
+                uncheckedThumbColor = TextMain, uncheckedTrackColor = Line,
                 uncheckedBorderColor = Color.Transparent
             )
         )

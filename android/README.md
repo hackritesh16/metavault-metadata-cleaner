@@ -1,27 +1,101 @@
 # MetaVault Android
 
-Native Android starter built with Kotlin and Jetpack Compose.
-
-## Open in Android Studio
-1. Download or clone this repository.
-2. In Android Studio choose **Open** and select the `android` folder.
-3. Install Android SDK Platform 35 if prompted.
-4. Use JDK 17 and allow Gradle sync to finish.
-5. Select the `app` run configuration and run on an Android device/emulator.
-
-## Current Android MVP
-- Native Compose multi-page UI with Home, Browse, Photos, Videos, Audio, PDF, Documents, Cleaner, History, Settings and About screens
-- Premium dark neon-gradient and glass-card styling with consistent typography
-- Android Storage Access Framework file picker and save dialog
-- Local JPG, PNG and WEBP decode/re-encode to strip embedded image metadata
-- Preserve-format preference and output conversion controls
-- Original file is never overwritten and files are not uploaded
-
-## Current navigation
-The app has dedicated screens for Home, Browse, Photos, Videos, Audio, PDF files, Documents, Cleaner, History, Settings and About. The five primary destinations are available from bottom navigation; file-type pages open from Browse/Home.
-
-## Limitations
-The preserve-quality option is best-effort, not mathematically lossless. Image dimensions are retained; re-encoding may alter pixels/file size. The current Android app does not yet process video, audio, PDF or Office documents. Those file types are selectable for future support but are not cleaned by this MVP.
+Existing native Kotlin and Jetpack Compose app, package `com.metavault.cleaner`.
 
 ## Build
-Android Studio / Gradle with JDK 17. Compile SDK 35, min SDK 26.
+
+Open `android/` in Android Studio, install SDK Platform 35 and use JDK 17.
+With Gradle 8.9 installed, run from the repository root:
+
+```sh
+gradle -p android assembleDebug testDebugUnitTest lintDebug
+```
+
+MetaVault supports Android 8.0 (API 26) and later and targets API 35.
+Each APK contains all features and the native codecs for one processor architecture.
+Download one artifact from the Android APK Build workflow and extract the APK to install it.
+
+| Device | GitHub Actions artifact |
+| --- | --- |
+| Most current Android phones | `MetaVault-debug-arm64-v8a` |
+| 32-bit ARM phones | `MetaVault-debug-armeabi-v7a` |
+| 64-bit Intel/AMD devices and x86_64 emulators | `MetaVault-debug-x86_64` |
+| 32-bit Intel devices and x86 emulators | `MetaVault-debug-x86` |
+
+For a connected device, `adb shell getprop ro.product.cpu.abi` prints the architecture to choose.
+Local builds write `android/app/build/outputs/apk/debug/app-<abi>-debug.apk`.
+
+## Target-size image exports
+
+In Resize & Compress, choose an image format and a per-file KB or MB target. The app measures each encoding and keeps the highest tested quality that fits the chosen dimensions. For PNG, encoding is lossless at those dimensions. Enable **Allow smaller image dimensions to meet target** to let the app reduce pixel count if necessary. The review shows the actual dimensions and byte size, including results above target. AVIF export requires Android 14 or newer and a compatible device encoder.
+
+The target-size workflow was informed by ImageToolbox's Apache-2.0-licensed compressor and scaler. MetaVault implements it with its existing offline Android codecs. [ImageToolbox reference revision](https://github.com/T8RIN/ImageToolbox/tree/ec434476a3787b9c33162470560f2351f5f14d49)
+
+## Current features
+
+- Home, Browse, Cleaner, History and Settings tabs, plus category screens.
+- Neutral transparent glass, eight themes, saved custom photo background and sliding navigation.
+- On-device metadata inspection and supported cleaning; no file upload endpoint.
+- Safe new-copy exports; optional original overwrite requires confirmation and a private backup.
+- Session-only export history and persistent original backups with restore/delete controls.
+
+| Format | Current support | Limits |
+| --- | --- | --- |
+| JPEG | Inspect, edit selected EXIF, strip metadata blocks | Keeps orientation and trailing data; no invisible watermark removal |
+| PNG/WebP | Inspect, edit supported EXIF, strip supported container metadata | Keeps encoded pixels; trailing data is reported/retained |
+| Image conversion | JPG/PNG/WebP re-encoding | Pixels/quality can change |
+| MP3 | Inspect via Android; strip ID3v1/v2 | APE and other tags are outside this cleaner |
+| DOCX/XLSX/PPTX | Inspect and clear selected core/application properties | Not complete document sanitization; dates, revisions, custom properties and embedded content may remain |
+| Video/other audio | Inspect fields exposed by Android | Cleaning unsupported |
+| PDF | Select files | Inspection/cleaning unsupported |
+
+## Aurora Glass design system
+
+`AuroraTheme.kt` defines the Material 3 palette, type scale, spacing and width limits. `AuroraComponents.kt` provides shared glass cards, buttons, status chips, icon containers and the safe-area content frame. `AuroraBackground.kt` draws the selected background with cached radial gradients or a user-selected photo.
+
+Android bundles Space Grotesk Bold, Manrope Regular/Medium/SemiBold and JetBrains Mono Medium. The first two families use local variable fonts, with explicit weight axes on Android 8 and newer. The APK includes the SIL Open Font License for each family in `assets/licenses/`. [Google Fonts source for Space Grotesk and Manrope](https://github.com/google/fonts/tree/06bfe0d62a98375cb09c942fa18e68bd32cff057/ofl)
+
+## Batch cleaner
+
+Open **Batch clean files** from Home or Cleaner. Review the output name for each selected file or use **Rename all · add _clean** once. File extensions stay intact. **Save as new files** uses a folder you choose. **Overwrite originals** lists the files for confirmation and backs up each original before writing. **Stop after this file** finishes the active export. **Review unfinished files** lets you retry supported files that were skipped, failed or still in the queue.
+
+The single-file result screen also offers a manual name, **Add _clean**, a folder destination, and a Pictures/MetaVault shortcut on Android 10+. Both folder flows offer **Overwrite**, **Rename** or **Skip** on a name collision. Select a new name for a folder, ambiguous destination or protected input. Android controls which files the gallery shortcut can access. Use the folder picker for files owned by another app.
+
+MetaVault reopens each saved file to verify its bytes. Replacements require a verified private backup in History. If a write fails after opening the target, MetaVault tries to restore and verify its previous contents.
+
+Batch supports JPEG, PNG, WebP, MP3 with recognizable Layer III frame headers, and DOCX/XLSX/PPTX. The single-file format limits above also apply. Unusual images that need EXIF-only fallback are refused in batch. The existing 64 MiB input limit applies per file. Selection and progress survive screen rotation within the running app. The queue is held in memory.
+
+## Permission and navigation flow
+
+Launching the app does not request library or location permissions. Open a media
+category and tap **Allow access** to see an explanation, then continue to Android's
+permission dialog. Android 13+ requests only the selected category. Android 14+
+selected visual access is labelled, with **Manage access** to select more files.
+Android 8–12 use the platform's shared storage read permission.
+
+**File picker** remains available even when library access is denied or only some
+files are allowed. Permanent denials can be changed through **App permission settings**.
+The app reloads accessible media on return to the foreground. Counts describe
+accessible files, not a scan of inaccessible storage (queries cap each category at 5000).
+
+PDF/Office selection through SAF needs no broad storage permission. Optional
+all-files access on Android 11+ can populate those categories. Android 10 uses SAF;
+Android 9 and below can list documents if legacy read access was already granted.
+
+Location metadata access is a separate explicit action in the photo metadata
+screen. It reads location stored in the image, not the device's live location.
+After granting it, metadata reloads. Denial does not block picking or cleaning.
+
+Android Back returns from a category to Browse, from About to Settings and from
+other tabs to Home. During file operations it keeps the operation screen active.
+
+## Verification and remaining work
+
+Unit tests cover supported container behavior, malformed input, bounded reads and
+permission policies for legacy, granular, denied and selected-only access. Build
+and lint do not replace physical-device tests of permission dialogs, partial
+selection, revoked access, background persistence, exports or backup restoration.
+
+No universal metadata removal or Metadata2Go feature parity is claimed. Persistent
+export history, video/PDF engines, full document
+sanitization, conversion memory/orientation checks and release signing remain work.

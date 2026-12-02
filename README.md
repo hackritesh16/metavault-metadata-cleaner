@@ -46,11 +46,16 @@ Every photo, song, or document can contain details you didn't intend to share. M
 
 The native Android image stripping path normally operates on metadata segments **without re-encoding image pixels**. A fallback path or an explicit format conversion may behave differently.
 
-### 🎵 Audio & 📄 documents
+### 🎵 Audio, 🎬 video & 📄 documents
 
-- **MP3:** remove supported ID3v1 and ID3v2 tags without modifying the audio frames. APE tags are not covered.
-- **DOCX / XLSX / PPTX:** remove supported core and application properties, such as author, title, keywords, company and manager.
-- **Other audio and video:** inspect metadata where the platform exposes it; cleaning is not yet supported.
+> [!NOTE]
+> The extra metadata editing below is in the **development feature branch** `feature/metavault-metadata-phase1-audio`, not necessarily in the public `main` APK. Check CI and device tests before relying on a build.
+
+- **MP3:** view ID3 tags, edit supported ID3v2.3 text/comment fields, and remove ID3v1/ID3v2 headers without re-encoding audio. APE and non-ID3 metadata are not removed.
+- **MP4 video:** view detected container tags; edit selected tags or remove container-level metadata using FFmpeg stream copy on compatible MP4 files (up to 64 MB). Other video formats remain view-only; codec/stream details and embedded or timed metadata are not scrubbed.
+- **DOCX / XLSX / PPTX:** view/edit supported Office core properties in unsigned OOXML packages; clean supported core and application properties. Body content, custom properties, revision history and embedded files may retain metadata.
+- **PDF:** view/edit document Info fields; clean Info and catalog XMP and verify a separate output. Signed/encrypted PDFs cannot be edited or cleaned.
+- **Other audio and video:** inspect metadata exposed by Android; editing and cleaning are unavailable.
 
 ### 🧩 Android experience
 
@@ -60,24 +65,28 @@ The native Android image stripping path normally operates on metadata segments *
 - Select files with Android's **Storage Access Framework**.
 - Save a cleaned file as a new copy; optional original-file replacement requires an explicit action and backup handling.
 
+**PDF scope:** Document-level Info and catalog XMP only. Saving can change file structure; embedded attachments, object-level metadata, comments, hidden content and older revisions may still contain sensitive data. Signed PDFs cannot be safely rewritten, and encrypted PDFs are not supported. This is not a document-redaction tool.
+
 ## 📋 Format support
 
-| File type | Inspect | Clean | Notes |
-|:---|:---:|:---:|:---|
-| JPG / JPEG | ✅ | ✅ | Supported embedded metadata blocks |
-| PNG | ✅ | ✅ | Recognized ancillary metadata chunks |
-| WebP | ✅ | ✅ | EXIF / XMP / C2PA chunks |
-| MP3 | ✅ | ✅ | ID3v1 / ID3v2; not APE |
-| DOCX / XLSX / PPTX | ✅ | ✅ | **Partial** document-property cleaning |
-| Other audio / video | ◐ | ❌ | Platform-exposed fields only |
-| PDF | ❌ | ❌ | Planned |
+| File type | View | Edit | Remove | Limitations |
+|:---|:---:|:---:|:---:|:---|
+| JPG / JPEG | ✅ | ✅ | ✅ | Supported EXIF and embedded blocks |
+| PNG / WebP | ✅ | ✅ | ✅ | Selected EXIF edits; known ancillary metadata |
+| MP3 | ✅ | ◐ | ◐ | ID3v2.3 editor; ID3v1/v2 removal, not APE |
+| MP4 video | ✅ | ◐ | ◐ | Restricted MP4 codec/stream-copy remux only |
+| PDF | ✅ | ◐ | ◐ | Info edits, Info + catalog XMP removal; unsigned/unencrypted only |
+| DOCX / XLSX / PPTX | ✅ | ◐ | ◐ | Core property edits; core and app property removal |
+| Other audio / video | ◐ | ❌ | ❌ | Android platform-exposed fields only |
 
-**Legend:** ✅ Implemented in the Android source · ◐ Limited inspection · ❌ Not implemented.
+**Legend:** ✅ Supported Android implementation · ◐ Partial/format-dependent implementation · ❌ Not implemented. **The development-branch additions above require CI and device verification.**
 
 <details>
 <summary><b>Important accuracy & privacy notes</b></summary>
 
-- Office documents may retain creation/modification dates, revision history, and other information outside the properties MetaVault clears.
+- Office documents may retain creation/modification dates, custom fields, revision history, and other information outside the properties MetaVault clears.
+- MP4 remuxing does not strip stream-level or timed metadata; audio/video codecs are copied, not re-encoded, but the container structure may change.
+- Editing a PDF Info value does not synchronize its existing catalog XMP; older values may remain there.
 - Image metadata removal does not remove an invisible pixel watermark.
 - Conversion or fallback processing can alter image bytes, visual quality, transparency or output size.
 - Results depend on the file's actual structure; always verify important outputs before sharing.
@@ -98,15 +107,15 @@ The native Android image stripping path normally operates on metadata segments *
 
 </div>
 
-This repository currently has **no published GitHub Release**. The Android workflow builds a debug APK, uploads it as an Actions artifact, and then runs unit tests. Artifacts are configured to expire after **14 days**.
+This repository currently has **no published GitHub Release**. On this feature branch the Android workflow builds four debug APKs (arm64-v8a, armeabi-v7a, x86 and x86_64), uploads them as Actions artifacts, then runs unit tests. Artifacts are configured to expire after **14 days**.
 
 1. Open **[Android APK Build](https://github.com/hackritesh16/metavault-metadata-cleaner/actions/workflows/android.yml)**.
 2. Open a workflow run with a completed APK upload (sign in to GitHub if necessary).
-3. In **Artifacts**, download `MetaVault-debug-apk` if it is available.
-4. Extract the ZIP and install `app-debug.apk` on your Android device.
+3. In **Artifacts**, download the build matching your device (`MetaVault-debug-arm64-v8a` for most modern phones; `armeabi-v7a` for older 32-bit ARM devices; `x86`/`x86_64` for corresponding emulators).
+4. Extract the ZIP and install the included debug APK on your device.
 
 > [!NOTE]
-> This workflow currently produces **one debug APK**, not four ABI-specific packages. Debug builds are for testing, not a signed production release. Only install APKs from a source you trust.
+> This feature branch produces **four ABI-specific debug APKs**. Debug builds are for testing, not signed production releases. Only install APKs from a source you trust.
 
 ---
 
@@ -136,7 +145,7 @@ gradle -p android testDebugUnitTest
 
 The APK is generated in `android/app/build/outputs/apk/debug/` after a successful build.
 
-**Browser prototype:** source files such as `app.js`, `vendor/exifr.full.umd.js`, and `fonts/` remain in the repository. The root currently does **not** include the `index.html` entry point described by the older README, so it is not packaged here as a ready-to-run standalone web app.
+**Browser prototype:** source files such as `app.js`, `vendor/exifr.full.umd.js`, and `fonts/` remain in the repository. The browser prototype is separate from the Android application; check its dependencies and behavior independently.
 
 ## 🧱 Tech stack
 
@@ -179,7 +188,8 @@ metavault-metadata-cleaner/
 
 ## 🗺️ Roadmap
 
-- [ ] PDF metadata cleaning with robust verification
+- [x] PDF document Info + catalog XMP inspection and removal with verification
+- [ ] Deeper PDF metadata coverage (pages, embedded objects) and device testing
 - [ ] More video and audio cleaning formats
 - [ ] Broader Office-document metadata coverage
 - [ ] Automated before/after metadata verification and safety tests

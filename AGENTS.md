@@ -9,9 +9,10 @@
 
 ## Product essentials
 MetaVault is a privacy-first Android metadata cleaner. Current Android implementation is an MVP:
-- JPG, PNG and WEBP image cleaning is implemented by re-encoding; it is not byte-lossless.
+- JPG, PNG and WEBP metadata stripping preserves encoded image data; explicit format conversion re-encodes pixels.
 - Cleaned images are saved as new files; originals are not overwritten.
-- Video, audio, PDF and Office metadata cleaning are not implemented yet.
+- This branch extends MP3 ID3v2.3 editing and ID3v1/v2 cleaning; PDF document Info editing and Info/catalog XMP cleaning; unsigned OOXML core editing and selected property cleaning; and restricted MP4 container metadata editing/cleaning by stream-copy. Other audio/video formats remain view-only. Consult `MetadataEngine.kt`, `Mp3Metadata.kt`, `Mp4Metadata.kt`, `PdfMetadata.kt`, `OfficeMetadataEditor.kt` for precise support limits.
+- Feature branch `feature/metavault-metadata-phase1-audio` is stacked on PR #36 (which itself depends on PRs #34/#33). PR #37 has overlapping but independent changes; do not replace this branch with PR #37 or outdated `main`.
 - Android SAF file selection is supported. Full-storage access must remain optional.
 - Never claim a feature works unless it exists and has been tested.
 
