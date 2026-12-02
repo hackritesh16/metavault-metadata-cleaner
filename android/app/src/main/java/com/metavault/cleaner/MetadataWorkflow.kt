@@ -4,6 +4,15 @@ import android.content.Context
 import android.net.Uri
 import android.webkit.MimeTypeMap
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
@@ -247,3 +256,27 @@ internal fun MetadataInspectorHeader(name: String, mime: String, kind: MetadataE
 private fun metadataExtensionOrType(name: String, mime: String): String =
     name.substringAfterLast('.', "").takeIf { it.isNotBlank() }?.uppercase(java.util.Locale.ROOT)
         ?: mime.ifBlank { "Unknown format" }
+
+/** Theme-reactive inspector title with a soft glowing gradient underline. */
+@Composable
+internal fun MetadataInspectorTitle() {
+    val start = AccentSoft
+    val end = Accent
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Metadata Inspector",
+            style = MaterialTheme.typography.headlineMedium.merge(
+                TextStyle(brush = Brush.horizontalGradient(listOf(start, end)),
+                    fontWeight = FontWeight.Bold)),
+            maxLines = 1)
+        Canvas(Modifier.fillMaxWidth(0.64f).height(12.dp)) {
+            val from = androidx.compose.ui.geometry.Offset(0f, size.height / 2f)
+            val to = androidx.compose.ui.geometry.Offset(size.width, size.height / 2f)
+            drawLine(Brush.horizontalGradient(listOf(start.copy(alpha = 0.0f),
+                start.copy(alpha = 0.28f), end.copy(alpha = 0.0f))),
+                start = from, end = to, strokeWidth = size.height)
+            drawLine(Brush.horizontalGradient(listOf(start, end.copy(alpha = 0.0f))),
+                start = from, end = to, strokeWidth = 2.dp.toPx())
+        }
+    }
+}

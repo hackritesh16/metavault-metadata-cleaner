@@ -858,7 +858,9 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                                 else -> originPage
                                             }
                                         }) { Text("Back") }
-                                        if (page != Page.VIEW) {
+                                        if (page == Page.VIEW) {
+                                            MetadataInspectorTitle()
+                                        } else {
                                             Text(page.label, style = MaterialTheme.typography.headlineMedium, color = TextMain)
                                             MetadataFileInfo(uri, fileName, mime)
                                         }
@@ -888,12 +890,21 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                                 if (kind == MetadataEngine.Kind.IMAGE && !hasLocationAccess)
                                                     AuroraTextButton(onClick = { locationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) }) { Text("Allow location metadata") }
                                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                    AuroraOutlinedButton(onClick = { enter(Page.EDIT) },
+                                                    Button(onClick = { enter(Page.EDIT) },
                                                         enabled = editAvailable && !busy && !inspecting && inspectError == null,
-                                                        modifier = Modifier.weight(1f)) {
+                                                        modifier = Modifier.weight(1f).heightIn(min = AuroraLayout.actionHeight)
+                                                            .clip(AuroraLayout.buttonShape)
+                                                            .background(Brush.horizontalGradient(listOf(
+                                                                androidx.compose.ui.graphics.lerp(Accent, Color.Black, 0.22f),
+                                                                androidx.compose.ui.graphics.lerp(AccentSoft, Color.Black, 0.38f)))),
+                                                        colors = ButtonDefaults.buttonColors(
+                                                            containerColor = Color.Transparent,
+                                                            disabledContainerColor = Surface2,
+                                                            contentColor = TextMain,
+                                                            disabledContentColor = Muted)) {
                                                         Icon(Icons.Default.Edit, null)
                                                         Spacer(Modifier.width(6.dp))
-                                                        Text("Edit Metadata")
+                                                        Text("Edit Metadata", maxLines = 2, style = MaterialTheme.typography.labelMedium)
                                                     }
                                                     Button(onClick = { enter(Page.REMOVE) },
                                                         enabled = supported && !busy && !inspecting && inspectError == null,
