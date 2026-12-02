@@ -416,7 +416,12 @@ object MetadataEngine {
                 "Date" to MediaMetadataRetriever.METADATA_KEY_DATE,
                 "Location" to MediaMetadataRetriever.METADATA_KEY_LOCATION,
                 "Duration (ms)" to MediaMetadataRetriever.METADATA_KEY_DURATION,
-                "Bitrate" to MediaMetadataRetriever.METADATA_KEY_BITRATE
+                "Bitrate" to MediaMetadataRetriever.METADATA_KEY_BITRATE,
+                "Video width" to MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH,
+                "Video height" to MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT,
+                "Video rotation" to MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION,
+                "MIME type" to MediaMetadataRetriever.METADATA_KEY_MIMETYPE,
+                "Number of tracks" to MediaMetadataRetriever.METADATA_KEY_NUM_TRACKS
             ).mapNotNull { (label, key) ->
                 r.extractMetadata(key)?.takeIf { it.isNotBlank() }?.let { MetaField(label, it) }
             }

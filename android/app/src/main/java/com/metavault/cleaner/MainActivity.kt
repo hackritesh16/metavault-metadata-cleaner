@@ -386,23 +386,34 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         editValues.clear()
         editAvailable = false
         if (uri != null) {
-            runCatching { withContext(Dispatchers.IO) {
-                val source = originalUri(context, uri)
-                MetadataEngine.inspect(context, source, fileName, mime) to
-                    MetadataEngine.canEdit(context, source, fileName, mime)
-            } }
-                .onSuccess { (list, canEdit) ->
-                    fields = list
-                    editAvailable = canEdit
-                    val supported = MetadataEngine.EDITABLE_IMAGE_TAGS.keys + MetadataEngine.editableFields(MetadataEngine.kindOf(fileName, mime))
-                    list.forEach { f -> if (f.key in supported) editValues[f.key] = f.value }
+            try {
+                // Do not let a slow metadata reader or edit-capability probe hold the UI
+                // in an infinite loading state. A new selection cancels this inspection.
+                val result = kotlinx.coroutines.withTimeout(20_000L) {
+                    withContext(Dispatchers.IO) {
+                        val source = originalUri(context, uri)
+                        MetadataEngine.inspect(context, source, fileName, mime)
+                    }
                 }
-                .onFailure {
-                    // A cancelled read is replaced by a newer one; it is not an error to show.
-                    if (it is kotlinx.coroutines.CancellationException) throw it
-                    inspectError = "Could not read metadata: ${it.message}"
-                }
-            inspecting = false
+                fields = result
+                val supported = MetadataEngine.EDITABLE_IMAGE_TAGS.keys +
+                    MetadataEngine.editableFields(MetadataEngine.kindOf(fileName, mime))
+                result.forEach { f -> if (f.key in supported) editValues[f.key] = f.value }
+                // Capability detection must not block metadata display.
+                editAvailable = kotlinx.coroutines.withTimeoutOrNull(5_000L) {
+                    withContext(Dispatchers.IO) {
+                        MetadataEngine.canEdit(context, originalUri(context, uri), fileName, mime)
+                    }
+                } ?: false
+            } catch (cancelled: kotlinx.coroutines.TimeoutCancellationException) {
+                inspectError = "Metadata reading timed out. Try another file or reopen this file."
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                inspectError = "Could not read metadata: ${error.message ?: "Unknown error"}"
+            } finally {
+                inspecting = false
+            }
         }
     }
 
