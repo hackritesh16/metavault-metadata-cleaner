@@ -102,7 +102,7 @@ private enum class Page(val label: String) {
 private val LibraryPages = setOf(Page.PHOTOS, Page.VIDEOS, Page.AUDIO, Page.PDFS, Page.DOCS)
 
 internal data class HistoryEntry(val name: String, val detail: String, val recordedAt: Long = android.os.SystemClock.elapsedRealtimeNanos())
-private data class DeviceMedia(val uri: Uri, val name: String, val mime: String, val category: String, val size: Long?, val modified: Long?, val folder: String? = null)
+internal data class DeviceMedia(val uri: Uri, val name: String, val mime: String, val category: String, val size: Long?, val modified: Long?, val folder: String? = null)
 private data class BackupEntry(val file: File, val name: String, val uriString: String, val time: Long)
 
 /** One place that says what each category supports; used by the Browse cards and the gallery header. */
@@ -140,8 +140,7 @@ private fun loadDeviceMedia(context: Context): List<DeviceMedia> {
     val resolver = context.contentResolver
     val results = mutableListOf<DeviceMedia>()
 
-    // Each category has its own limit, so a large category (photos) can never hide the others.
-    fun read(collection: Uri, category: String, allowed: Boolean, selection: String? = null, args: Array<String>? = null, limit: Int = 5000) {
+    fun read(collection: Uri, category: String, allowed: Boolean, selection: String? = null, args: Array<String>? = null) {
         if (!allowed) return
         val folderColumn = if (Build.VERSION.SDK_INT >= 29) MediaStore.MediaColumns.RELATIVE_PATH else MediaStore.MediaColumns.DATA
         val projection = arrayOf(folderColumn, MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.MIME_TYPE,
@@ -154,15 +153,13 @@ private fun loadDeviceMedia(context: Context): List<DeviceMedia> {
                 val sizeCol = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
                 val dateCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
                 fun number(col: Int) = if (col >= 0 && !cursor.isNull(col)) cursor.getLong(col) else null
-                var count = 0
-                while (cursor.moveToNext() && count < limit) {
+                while (cursor.moveToNext()) {
                     val id = cursor.getLong(idCol)
                     val name = cursor.getString(nameCol) ?: "Unnamed file"
                     val mime = if (mimeCol >= 0) cursor.getString(mimeCol) ?: "application/octet-stream" else "application/octet-stream"
                     val path = cursor.getString(cursor.getColumnIndexOrThrow(folderColumn))
                     val folder = if (Build.VERSION.SDK_INT >= 29) path else path?.let { File(it).parent }
                     results.add(DeviceMedia(android.content.ContentUris.withAppendedId(collection, id), name, mime, category, number(sizeCol), number(dateCol), folder))
-                    count++
                 }
             }
         }
@@ -204,8 +201,15 @@ private fun loadThumb(context: Context, uri: Uri, size: Int): Bitmap? {
     thumbCache.get(key)?.let { return it }
     val bitmap = runCatching {
         if (Build.VERSION.SDK_INT >= 29) context.contentResolver.loadThumbnail(uri, Size(size, size), null)
-        else context.contentResolver.openInputStream(uri)?.use { s ->
-            BitmapFactory.decodeStream(s, null, BitmapFactory.Options().apply { inSampleSize = 8 })
+        else {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > size * 2) sample *= 2
+            context.contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+            }
         }
     }.getOrNull()
     if (bitmap != null) thumbCache.put(key, bitmap)
@@ -333,7 +337,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     }
     val allFiles = remember(reloadTick) { hasAllFilesAccess() }
     val accessByPage = remember(reloadTick) { LibraryPages.associateWith { mediaAccess(context, it) } }
-    val counts = remember(deviceMedia) { deviceMedia.groupingBy { it.category }.eachCount() }
+    val browserState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val kind = if (selectedUri != null) MetadataEngine.kindOf(fileName, mime) else MetadataEngine.Kind.UNSUPPORTED
 
     fun say(message: String, saved: Boolean = false) {
@@ -486,11 +490,29 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         else { say("Permission to overwrite was not granted. Your original is unchanged."); busy = false }
     }
 
-    fun openMedia(item: DeviceMedia) {
+    fun openMedia(item: DeviceMedia, action: BrowserAction? = null) {
+        if (busy) return
+        if (action == BrowserAction.Compress) {
+            fileTools.open(item.uri)
+            return
+        }
+        val destination = when (action) {
+            BrowserAction.Edit -> Page.EDIT
+            BrowserAction.Remove -> Page.REMOVE
+            BrowserAction.View -> Page.VIEW
+            else -> if (browseForMetadata) pendingPage else Page.VIEW
+        }
+        originPage = page
+        if (destination == Page.REMOVE) removeFrom = page
         quickFlow = false
-        selectedUri = item.uri; fileName = item.name; mime = item.mime
-        readyBytes = null; status = "File selected."
-        page = if (browseForMetadata) pendingPage else Page.CLEANER
+        selectedUri = item.uri
+        fileName = item.name
+        mime = item.mime
+        readyBytes = null
+        sourceFormatBytes = null
+        expectedEdits = emptyMap()
+        status = "File selected."
+        page = destination
         browseForMetadata = false
     }
 
@@ -717,13 +739,33 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                     }
                 },
                 bottomBar = {
-                    StableGlassBottomBar(page = page, enabled = !busy, onPageSelected = { if (!busy) page = it })
+                    StableGlassBottomBar(page = page, enabled = !busy, onPageSelected = { if (!busy) { browseForMetadata = false; page = it } })
                 }
             ) { padding ->
                 AuroraContentFrame(padding) {
                     Header(home = page == Page.HOME)
                     AuroraPageMotion(page, Modifier.weight(1f).fillMaxWidth()) {
-                        if (page in LibraryPages) {
+                        if (page == Page.BROWSE) {
+                            browserState.SaveableStateProvider("browse") {
+                                val requests = listOf(Page.PHOTOS, Page.VIDEOS, Page.AUDIO).filter {
+                                    accessByPage[it] in setOf(MediaAccessPolicy.Access.NONE, MediaAccessPolicy.Access.SELECTED)
+                                }
+                                AdvancedBrowser(deviceMedia, libraryLoading, reloadTick,
+                                    pickingFor = if (browseForMetadata) pendingPage.label else null,
+                                    accessNeeded = requests.map { it.label },
+                                    onAccess = { label ->
+                                        if (!browseForMetadata) pendingPage = Page.VIEW
+                                        requestedCategory = requests.firstOrNull { it.label == label }
+                                    },
+                                    onRefresh = { reloadTick++ },
+                                    onPick = {
+                                        if (!browseForMetadata) pendingPage = Page.VIEW
+                                        if (pendingPage == Page.REMOVE) removeFrom = Page.BROWSE
+                                        quickFlow = false
+                                        picker.launch(arrayOf("*/*"))
+                                    }, onFile = ::openMedia)
+                            }
+                        } else if (page in LibraryPages) {
                             // Gallery pages use lazy lists, so they must not sit inside a scrolling column.
                             LibraryPage(
                                 page = page, items = deviceMedia, loading = libraryLoading,
@@ -775,11 +817,6 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                         onBrowse = { browseForMetadata = false; page = Page.BROWSE },
                                         onResumeFile = { enter(Page.VIEW) }
                                     )
-                                    Page.BROWSE -> BrowsePage(counts = counts, accessByPage = accessByPage, onCategory = { page = it }, onPick = {
-                                        if (browseForMetadata) {
-                                            picker.launch(arrayOf("*/*"))
-                                        } else enter(Page.VIEW, true)
-                                    })
                                     Page.CLEANER -> {
                                         PageHeading("Cleaner", "Choose a metadata action for your file.")
                                         if (selectedUri == null) Text("No file selected", color = Muted) else Text(fileName)
@@ -1000,51 +1037,10 @@ private fun HomePage(
     }
 }
 
-// Browse is the single place to start picking a file: one card per category, plus the system picker.
-@Composable
-private fun BrowsePage(counts: Map<String, Int>, accessByPage: Map<Page, MediaAccessPolicy.Access>, onCategory: (Page) -> Unit, onPick: () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        PageHeading("Browse", "Open a category to see your files inside MetaVault.")
-        val items = listOf(
-            Pair(Page.PHOTOS, Icons.Default.Image),
-            Pair(Page.VIDEOS, Icons.Default.VideoLibrary),
-            Pair(Page.AUDIO, Icons.Default.MusicNote),
-            Pair(Page.PDFS, Icons.Default.PictureAsPdf),
-            Pair(Page.DOCS, Icons.Default.Description)
-        )
-        items.chunked(2).forEach { rowItems ->
-            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                rowItems.forEach { (target, icon) ->
-                    val (support, supported) = supportShort(target)
-                    AuroraGlassCard(Modifier.weight(1f).fillMaxHeight(), onClick = { onCategory(target) }) {
-                        AuroraIconContainer(icon)
-                        Text(target.label, color = TextMain, style = MaterialTheme.typography.titleMedium)
-                        val count = counts[categoryKey(target)] ?: 0
-                        val countLabel = when (accessByPage[target]) {
-                            MediaAccessPolicy.Access.NONE -> "Access not granted"
-                            MediaAccessPolicy.Access.SELECTED -> "$count accessible files"
-                            MediaAccessPolicy.Access.PICKER -> "Use file picker"
-                            else -> "$count accessible files"
-                        }
-                        Text(countLabel, color = Muted, style = MaterialTheme.typography.bodySmall)
-                        Text(support, color = if (supported) Clean else Muted, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                if (rowItems.size == 1) Spacer(Modifier.weight(1f))
-            }
-        }
-        AuroraGlassCard {
-            Text("Somewhere else?", color = TextMain, style = MaterialTheme.typography.titleMedium)
-            Text("Use Android's file picker for anything that is not listed above.", color = Muted, style = MaterialTheme.typography.bodySmall)
-            AuroraGlassButton("Open file picker", Icons.Default.FolderOpen, onPick, primary = false)
-        }
-    }
-}
-
 // ---------- Library (in-app gallery) ----------
 
 @Composable
-private fun Thumb(uri: Uri, size: Int, modifier: Modifier, fallback: ImageVector) {
+internal fun Thumb(uri: Uri, size: Int, modifier: Modifier, fallback: ImageVector) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var bitmap by remember(uri, size) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(uri, size) {
