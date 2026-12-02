@@ -752,13 +752,20 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                                 page = Page.BROWSE
                                             }
                                         }, onQuickClean = { if (!busy) quickPicker.launch(arrayOf("*/*")) },
-                                        onRemove = { enter(Page.REMOVE) }, onEdit = { enter(Page.EDIT) },
+                                        onRemove = {
+                                            if (!busy) {
+                                                browseForMetadata = true
+                                                pendingPage = Page.REMOVE
+                                                removeFrom = Page.HOME
+                                                originPage = Page.HOME
+                                                page = Page.BROWSE
+                                            }
+                                        }, onEdit = { enter(Page.EDIT) },
                                         onBrowse = { browseForMetadata = false; page = Page.BROWSE },
                                         onResumeFile = { enter(Page.VIEW) }
                                     )
                                     Page.BROWSE -> BrowsePage(counts = counts, accessByPage = accessByPage, onCategory = { page = it }, onPick = {
                                         if (browseForMetadata) {
-                                            pendingPage = Page.VIEW
                                             picker.launch(arrayOf("*/*"))
                                         } else enter(Page.VIEW, true)
                                     })
@@ -800,8 +807,8 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                                     enabled = supported && !busy && !inspecting && inspectError == null)
                                             }
                                             Page.REMOVE -> {
-                                                MetadataRemovalSummary(kind, fields.orEmpty())
-                                                Text(status, color = Muted)
+                                                if (!inspecting && inspectError == null) MetadataRemovalSummary(kind, fields.orEmpty())
+                                                if (status.isNotBlank()) Text(status, color = Muted)
                                                 AuroraGlassButton("Remove Metadata", Icons.Default.CleaningServices, { prepareMetadata(false) },
                                                     enabled = supported && !busy && !inspecting && inspectError == null)
                                             }

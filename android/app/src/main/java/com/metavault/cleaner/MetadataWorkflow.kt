@@ -133,10 +133,30 @@ internal fun MetadataRemovalSummary(kind: MetadataEngine.Kind, fields: List<Meta
             MetadataEngine.Kind.OFFICE -> "Clear supported Office core and application properties. Embedded files and revision history remain."
             else -> "This format is available for inspection only."
         })
-        val candidates = fields.filter { f -> f.key in MetadataEngine.editableFields(kind) ||
-            f.key in MetadataEngine.EDITABLE_IMAGE_TAGS || f.key.contains("GPS", true) || f.key.contains("XMP", true) }
-        if (candidates.isNotEmpty()) Text("Found: " + candidates.map { it.key }.distinct().take(5).joinToString(), color = Muted)
-        Text("Prepare a copy to review before saving.", color = Muted)
+        // This is intentionally a short removal preview, not the full View Metadata inspector.
+        val candidates = fields.filter { f ->
+            f.key in MetadataEngine.editableFields(kind) ||
+                f.key in MetadataEngine.EDITABLE_IMAGE_TAGS ||
+                listOf("GPS", "XMP", "IPTC", "C2PA", "EXIF", "ID3", "author", "creator", "producer", "comment", "title")
+                    .any { token -> f.key.contains(token, ignoreCase = true) }
+        }
+        Text("Detected metadata: ${fields.size} fields", color = Muted)
+        if (candidates.isNotEmpty()) {
+            Text("Potentially removable fields (${candidates.size}):", color = TextMain)
+            candidates.take(5).forEach { field ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(field.key, modifier = Modifier.weight(0.44f), color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Text(field.value, modifier = Modifier.weight(0.56f), color = TextMain,
+                        style = MaterialTheme.typography.bodySmall, maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                }
+            }
+            if (candidates.size > 5) Text("And ${candidates.size - 5} more detected fields", color = Muted)
+        } else Text("No common removable fields identified. Cleaning support depends on the file format.", color = Muted)
+        Text("Only supported metadata is removed. Review the prepared copy in Advanced Save.", color = Muted)
     }
 }
 
