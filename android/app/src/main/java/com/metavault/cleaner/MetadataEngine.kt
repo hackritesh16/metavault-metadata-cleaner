@@ -440,7 +440,10 @@ object MetadataEngine {
             Kind.MP3 -> Mp3Metadata.canEdit(load(context, uri))
             Kind.PDF -> PdfMetadata.canEdit(context, load(context, uri))
             Kind.OFFICE -> OfficeMetadataEditor.canEdit(load(context, uri), name.substringAfterLast('.', ""))
-            Kind.MP4 -> Mp4Metadata.canEdit(context, load(context, uri))
+            Kind.MP4 -> {
+                val size = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+                size in 0..MAX_BYTES && Mp4Metadata.canEdit(context, load(context, uri))
+            }
             else -> false
         }
     }.getOrDefault(false)
@@ -500,7 +503,8 @@ object MetadataEngine {
             Kind.MP4 -> {
                 // Large or unusual MP4s remain viewable via Android even if our safe
                 // metadata writer cannot read/remux them within its strict limits.
-                val container = runCatching {
+                val size = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+                val container = if (size > MAX_BYTES) emptyList() else runCatching {
                     Mp4Metadata.inspect(context, load(context, uri))
                 }.getOrDefault(emptyList())
                 val platform = runCatching { inspectMedia(context, uri) }.getOrDefault(emptyList())

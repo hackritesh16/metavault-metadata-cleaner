@@ -793,7 +793,15 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                             pendingPage = page
                                             picker.launch(arrayOf("*/*"))
                                         }) { Text("Change file") }
-                                        val supported = kind !in setOf(MetadataEngine.Kind.OTHER_MEDIA, MetadataEngine.Kind.UNSUPPORTED)
+                                        val mp4WithinLimit = if (kind == MetadataEngine.Kind.MP4) {
+                                            remember(uri) {
+                                                runCatching {
+                                                    context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
+                                                        ?.let { it in 0..MetadataEngine.MAX_BYTES } ?: false
+                                                }.getOrDefault(false)
+                                            }
+                                        } else true
+                                        val supported = kind !in setOf(MetadataEngine.Kind.OTHER_MEDIA, MetadataEngine.Kind.UNSUPPORTED) && mp4WithinLimit
                                         if (inspecting && page != Page.SAVE) AuroraLoadingLabel("Reading metadata…")
                                         inspectError?.let { Text(it, color = Warn) }
                                         when (page) {
@@ -807,6 +815,8 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                                     enabled = supported && !busy && !inspecting && inspectError == null)
                                             }
                                             Page.REMOVE -> {
+                                                if (kind == MetadataEngine.Kind.MP4 && !mp4WithinLimit)
+                                                    Text("This video is over the 64 MB metadata-cleaning limit. You can view available video metadata, but removal is unavailable for this file.", color = Warn)
                                                 if (!inspecting && inspectError == null) MetadataRemovalSummary(kind, fields.orEmpty())
                                                 if (status.isNotBlank()) Text(status, color = Muted)
                                                 AuroraGlassButton("Remove Metadata", Icons.Default.CleaningServices, { prepareMetadata(false) },
