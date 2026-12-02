@@ -106,7 +106,12 @@ object MetadataEngine {
         "Copyright" to ExifInterface.TAG_COPYRIGHT,
         "Description" to ExifInterface.TAG_IMAGE_DESCRIPTION,
         "Software" to ExifInterface.TAG_SOFTWARE,
-        "Date taken" to ExifInterface.TAG_DATETIME_ORIGINAL
+        "Date taken" to ExifInterface.TAG_DATETIME_ORIGINAL,
+        "Camera make" to ExifInterface.TAG_MAKE,
+        "Camera model" to ExifInterface.TAG_MODEL,
+        "User comment" to ExifInterface.TAG_USER_COMMENT,
+        "Date digitized" to ExifInterface.TAG_DATETIME_DIGITIZED,
+        "Image unique ID" to ExifInterface.TAG_IMAGE_UNIQUE_ID
     )
 
     private fun readExif(bytes: ByteArray): ExifInterface? =
