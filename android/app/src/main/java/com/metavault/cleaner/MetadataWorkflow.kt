@@ -197,3 +197,24 @@ private fun ReadOnlyMetadata(fields: List<MetaField>) {
         }
     }
 }
+
+/** Compact, read-only metadata inspector heading; the complete detected fields remain in MetadataGroups. */
+@Composable
+internal fun MetadataInspectorHeader(name: String, mime: String, kind: MetadataEngine.Kind, fields: List<MetaField>) {
+    AuroraGlassCard {
+        Text(name, color = TextMain, style = MaterialTheme.typography.titleMedium,
+            maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        Text("${metadataExtensionOrType(name, mime)} · ${fields.size} embedded metadata field(s)",
+            color = Muted, style = MaterialTheme.typography.bodySmall)
+        Text(
+            if (kind == MetadataEngine.Kind.UNSUPPORTED || kind == MetadataEngine.Kind.OTHER_MEDIA)
+                "Metadata inspection only · Cleaning unavailable for this format"
+            else "Metadata detected on this device · Only supported fields can be removed",
+            color = Clean, style = MaterialTheme.typography.bodySmall
+        )
+    }
+}
+
+private fun metadataExtensionOrType(name: String, mime: String): String =
+    name.substringAfterLast('.', "").takeIf { it.isNotBlank() }?.uppercase(java.util.Locale.ROOT)
+        ?: mime.ifBlank { "Unknown format" }

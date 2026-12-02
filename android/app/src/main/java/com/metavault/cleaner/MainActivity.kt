@@ -853,8 +853,10 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                                 else -> originPage
                                             }
                                         }) { Text("Back") }
-                                        Text(page.label, style = MaterialTheme.typography.headlineMedium, color = TextMain)
-                                        MetadataFileInfo(uri, fileName, mime)
+                                        if (page != Page.VIEW) {
+                                            Text(page.label, style = MaterialTheme.typography.headlineMedium, color = TextMain)
+                                            MetadataFileInfo(uri, fileName, mime)
+                                        }
                                         if (metadataJob != null) {
                                             AuroraLoadingLabel("Preparing a copy…")
                                             AuroraTextButton(onClick = { metadataJob?.cancel() }) { Text("Cancel preparation") }
@@ -876,13 +878,26 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                         inspectError?.let { Text(it, color = Warn) }
                                         when (page) {
                                             Page.VIEW -> {
+                                                MetadataInspectorHeader(fileName, mime, kind, fields.orEmpty())
                                                 if (!inspecting && inspectError == null) MetadataGroups(fields.orEmpty(), kind)
-                                                if (kind == MetadataEngine.Kind.IMAGE) {
-                                                    if (!hasLocationAccess) AuroraTextButton(onClick = { locationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) }) { Text("Allow location metadata") }
-                                                    AdvancedMetadataEntry(uri, enabled = !busy, background = { AuroraBackground({ 0f }, customPhotoBitmap, previewThemes) })
+                                                if (kind == MetadataEngine.Kind.IMAGE && !hasLocationAccess)
+                                                    AuroraTextButton(onClick = { locationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) }) { Text("Allow location metadata") }
+                                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                    AuroraOutlinedButton(onClick = { enter(Page.EDIT) },
+                                                        enabled = editAvailable && !busy && !inspecting && inspectError == null,
+                                                        modifier = Modifier.weight(1f)) {
+                                                        Icon(Icons.Default.Edit, null)
+                                                        Spacer(Modifier.width(6.dp))
+                                                        Text("Edit Metadata")
+                                                    }
+                                                    Button(onClick = { enter(Page.REMOVE) },
+                                                        enabled = supported && !busy && !inspecting && inspectError == null,
+                                                        modifier = Modifier.weight(1f).heightIn(min = AuroraLayout.actionHeight)) {
+                                                        Icon(Icons.Default.CleaningServices, null)
+                                                        Spacer(Modifier.width(6.dp))
+                                                        Text("Remove Metadata")
+                                                    }
                                                 }
-                                                AuroraGlassButton("Remove Metadata", Icons.Default.CleaningServices, { enter(Page.REMOVE) },
-                                                    enabled = supported && !busy && !inspecting && inspectError == null)
                                             }
                                             Page.REMOVE -> {
                                                 if (kind == MetadataEngine.Kind.MP4 && !mp4WithinLimit)
