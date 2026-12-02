@@ -858,12 +858,8 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                                 else -> originPage
                                             }
                                         }) { Text("Back") }
-                                        if (page == Page.VIEW) {
-                                            MetadataInspectorTitle()
-                                        } else {
-                                            Text(page.label, style = MaterialTheme.typography.headlineMedium, color = TextMain)
-                                            MetadataFileInfo(uri, fileName, mime)
-                                        }
+                                        MetadataInspectorTitle(if (page == Page.VIEW) "Metadata Inspector" else page.label)
+                                        if (page != Page.VIEW) MetadataFileInfo(uri, fileName, mime)
                                         if (metadataJob != null) {
                                             AuroraLoadingLabel("Preparing a copy…")
                                             AuroraTextButton(onClick = { metadataJob?.cancel() }) { Text("Cancel preparation") }
@@ -897,21 +893,23 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                                             .background(Brush.horizontalGradient(listOf(
                                                                 androidx.compose.ui.graphics.lerp(Accent, Color.Black, 0.22f),
                                                                 androidx.compose.ui.graphics.lerp(AccentSoft, Color.Black, 0.38f)))),
+                                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                                         colors = ButtonDefaults.buttonColors(
                                                             containerColor = Color.Transparent,
                                                             disabledContainerColor = Surface2,
                                                             contentColor = TextMain,
                                                             disabledContentColor = Muted)) {
-                                                        Icon(Icons.Default.Edit, null)
+                                                        Icon(Icons.Default.Edit, null, Modifier.size(18.dp))
                                                         Spacer(Modifier.width(6.dp))
-                                                        Text("Edit Metadata", maxLines = 2, style = MaterialTheme.typography.labelMedium)
+                                                        Text("Edit Metadata", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge)
                                                     }
                                                     Button(onClick = { enter(Page.REMOVE) },
                                                         enabled = supported && !busy && !inspecting && inspectError == null,
+                                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                                         modifier = Modifier.weight(1f).heightIn(min = AuroraLayout.actionHeight)) {
-                                                        Icon(Icons.Default.CleaningServices, null)
+                                                        Icon(Icons.Default.CleaningServices, null, Modifier.size(18.dp))
                                                         Spacer(Modifier.width(6.dp))
-                                                        Text("Remove Metadata")
+                                                        Text("Remove Metadata", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge)
                                                     }
                                                 }
                                             }

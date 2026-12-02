@@ -11,7 +11,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -258,22 +262,38 @@ private fun metadataExtensionOrType(name: String, mime: String): String =
         ?: mime.ifBlank { "Unknown format" }
 
 /** Theme-reactive inspector title with a soft glowing gradient underline. */
+/** Hue-rotated opposite of a theme colour, kept bright enough to glow on the dark background. */
+internal fun oppositeOf(c: Color): Color {
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(c.toArgb(), hsv)
+    hsv[0] = (hsv[0] + 180f) % 360f
+    if (hsv[1] >= 0.08f) hsv[1] = hsv[1].coerceAtLeast(0.45f)
+    hsv[2] = hsv[2].coerceAtLeast(0.88f)
+    return Color(android.graphics.Color.HSVToColor(hsv))
+}
+
 @Composable
-internal fun MetadataInspectorTitle() {
-    val start = AccentSoft
-    val end = Accent
+internal fun MetadataInspectorTitle(text: String = "Metadata Inspector") {
+    val assets = LocalContext.current.assets
+    val family = remember(assets) {
+        runCatching { FontFamily(android.graphics.Typeface.createFromAsset(assets, "fonts/Air Travelers Personal Use.otf")) }
+            .getOrNull() ?: DisplayFont
+    }
+    val start = oppositeOf(Accent)
+    val end = oppositeOf(AccentSoft)
     Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Metadata Inspector",
-            style = MaterialTheme.typography.headlineMedium.merge(
-                TextStyle(brush = Brush.horizontalGradient(listOf(start, end)),
-                    fontWeight = FontWeight.Bold)),
+        verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(text,
+            style = TextStyle(
+                fontFamily = family, fontSize = 38.sp, lineHeight = 46.sp,
+                brush = Brush.horizontalGradient(listOf(start, end)),
+                shadow = Shadow(color = start.copy(alpha = 0.75f), offset = Offset(0f, 7f), blurRadius = 26f)),
             maxLines = 1)
-        Canvas(Modifier.fillMaxWidth(0.64f).height(12.dp)) {
-            val from = androidx.compose.ui.geometry.Offset(0f, size.height / 2f)
-            val to = androidx.compose.ui.geometry.Offset(size.width, size.height / 2f)
+        Canvas(Modifier.fillMaxWidth(0.7f).height(12.dp)) {
+            val from = Offset(0f, size.height / 2f)
+            val to = Offset(size.width, size.height / 2f)
             drawLine(Brush.horizontalGradient(listOf(start.copy(alpha = 0.0f),
-                start.copy(alpha = 0.28f), end.copy(alpha = 0.0f))),
+                start.copy(alpha = 0.32f), end.copy(alpha = 0.0f))),
                 start = from, end = to, strokeWidth = size.height)
             drawLine(Brush.horizontalGradient(listOf(start, end.copy(alpha = 0.0f))),
                 start = from, end = to, strokeWidth = 2.dp.toPx())
