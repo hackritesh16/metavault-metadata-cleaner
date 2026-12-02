@@ -53,6 +53,7 @@ def main(apk):
         raise RuntimeError("Run only on a disposable emulator.")
     shell("wm", "size", "480x854")
     shell("wm", "density", "200")
+    shell("settings", "put", "global", "animator_duration_scale", "0")
     adb("install", "-r", apk)
     shell("pm", "grant", PACKAGE, "android.permission.READ_EXTERNAL_STORAGE")
     name = "MetaVault-block-test.png"
@@ -84,6 +85,10 @@ def main(apk):
     select("Remove", tap=True)
     select("Remove Metadata")
     shell("input", "keyevent", "4")
+    select("Actions for " + name, tap=True, scroll=True)
+    select("Compress", tap=True)
+    select("Resize & Compress")
+    select("Close", tap=True)
     select("Actions for " + name, tap=True, scroll=True)
     select("Edit", tap=True)
     select("Edit Metadata")
@@ -119,7 +124,47 @@ def main(apk):
     assert len(exported) == 1, exported
     for path, expected in ((source, content), (exported[0], payload)):
         assert shell("sha256sum", path).split()[0] == hashlib.sha256(expected).hexdigest(), path
-    print("PASS block detail, HEX/ASCII copy controls, last page, exact SAF export and original hash")
+    print("PASS browser search, grid/list, sort, filter, workflow actions and original hash", flush=True)
+    print("PASS block detail, HEX/ASCII copy controls, last page and exact SAF export", flush=True)
+    check_sources()
+
+
+def check_sources():
+    folder = "MetaVaultBrowserQA"
+    directory = "/sdcard/Download/" + folder
+    shell("mkdir", "-p", directory + "/Nested")
+    with tempfile.TemporaryDirectory() as temporary:
+        doc = Path(temporary) / "BrowserNote.txt"
+        doc.write_text("MetaVault browser fixture")
+        adb("push", str(doc), directory + "/Nested/BrowserNote.txt")
+    shell("am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
+          "-d", "file://" + directory + "/Nested/BrowserNote.txt")
+    shell("am", "force-stop", PACKAGE)
+    shell("am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
+    select("Browse", tap=True)
+    select("Folder", tap=True)
+    select("Show roots", tap=True)
+    select("Downloads", tap=True)
+    select(folder, tap=True, document_name=True)
+    select("Select", "Use this folder", "Select folder", f'Allow access to "{folder}"', tap=True)
+    try:
+        select("Allow", tap=True)
+    except AssertionError:
+        pass
+    select("Nested", tap=True, scroll=True)
+    select("BrowserNote.txt", scroll=True)
+    shell("input", "keyevent", "4")
+    select("Nested", scroll=True)
+    select("Docs", tap=True)
+    select("Choose document", tap=True)
+    select("Show roots", tap=True)
+    select("Downloads", tap=True)
+    select(folder, tap=True, document_name=True)
+    select("Nested", tap=True, document_name=True)
+    select("BrowserNote.txt", "BrowserNote", tap=True, document_name=True)
+    select("BrowserNote.txt", tap=True, scroll=True)
+    select("View Metadata")
+    print("PASS SAF tree listing, child folder, back, document picker and selected file", flush=True)
 
 
 if __name__ == "__main__":

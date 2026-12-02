@@ -91,6 +91,7 @@ import java.io.FileNotFoundException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.sync.withPermit
 
 private enum class Page(val label: String) {
     VIEW("View Metadata"), REMOVE("Remove Metadata"), EDIT("Edit Metadata"), SAVE("Advanced Save"),
@@ -196,8 +197,9 @@ private val thumbCache = object : LruCache<String, Bitmap>(48 * 1024) {
     override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
 }
 
-private fun loadThumb(context: Context, uri: Uri, size: Int): Bitmap? {
-    val key = uri.toString() + "@" + size
+private val thumbnailSlots = kotlinx.coroutines.sync.Semaphore(4)
+private fun loadThumb(context: Context, uri: Uri, size: Int, modified: Long?): Bitmap? {
+    val key = "$uri@$size@$modified"
     thumbCache.get(key)?.let { return it }
     val bitmap = runCatching {
         if (Build.VERSION.SDK_INT >= 29) context.contentResolver.loadThumbnail(uri, Size(size, size), null)
@@ -493,7 +495,10 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     fun openMedia(item: DeviceMedia, action: BrowserAction? = null) {
         if (busy) return
         if (action == BrowserAction.Compress) {
-            fileTools.open(item.uri)
+            if (fileTools.busy || (fileTools.sources.isNotEmpty() && fileTools.sources.singleOrNull()?.uri != item.uri)) {
+                say("Finish or close the current compression session first.")
+                fileTools.open(null)
+            } else fileTools.open(item.uri)
             return
         }
         val destination = when (action) {
@@ -1040,11 +1045,11 @@ private fun HomePage(
 // ---------- Library (in-app gallery) ----------
 
 @Composable
-internal fun Thumb(uri: Uri, size: Int, modifier: Modifier, fallback: ImageVector) {
+internal fun Thumb(uri: Uri, size: Int, modifier: Modifier, fallback: ImageVector, modified: Long? = null) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    var bitmap by remember(uri, size) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(uri, size) {
-        bitmap = withContext(Dispatchers.IO) { loadThumb(context, uri, size) }
+    var bitmap by remember(uri, size, modified) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(uri, size, modified) {
+        bitmap = thumbnailSlots.withPermit { withContext(Dispatchers.IO) { loadThumb(context, uri, size, modified) } }
     }
     Box(modifier.background(Surface2), contentAlignment = Alignment.Center) {
         val b = bitmap

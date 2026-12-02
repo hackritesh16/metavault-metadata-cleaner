@@ -29,6 +29,11 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
 
+private object BrowserDocument : ActivityResultContracts.OpenDocument() {
+    override fun createIntent(context: Context, input: Array<String>) =
+        super.createIntent(context, input).putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+}
+
 private fun keepBrowserAccess(context: Context, uri: Uri) {
     val resolver = context.contentResolver
     val read = Intent.FLAG_GRANT_READ_URI_PERMISSION
@@ -74,7 +79,7 @@ internal fun AdvancedBrowser(
             changeSource(BrowserSource.Folder)
         }
     }
-    val docPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val docPicker = rememberLauncherForActivityResult(BrowserDocument) { uri ->
         if (uri != null) {
             keepBrowserAccess(context, uri)
             documents = ArrayList((documents + uri.toString()).distinct())
@@ -110,15 +115,28 @@ internal fun AdvancedBrowser(
         catch (e: Exception) { providerRows = emptyList(); error = "Cannot read this folder. Select it again or check access." }
         finally { reading = false }
     }
-    val files by produceState(emptyList<DeviceMedia>(), library, source, providerRows, query, filter, sort, ascending) {
-        val selectedSource = source
-        value = withContext(Dispatchers.Default) {
-            val input = when (selectedSource) {
-                BrowserSource.Media -> library
-                BrowserSource.Folder -> providerRows
-                BrowserSource.Docs -> (library.filter { it.category == "PDF" || it.category == "Document" } + providerRows).distinctBy { it.uri }
+    val sorted by key(source, current) {
+        produceState(emptyList<DeviceMedia>(), library, providerRows, sort, ascending) {
+            val indexed = library
+            val selected = providerRows
+            val order = sort
+            val increasing = ascending
+            value = withContext(Dispatchers.Default) {
+                val input = when (source) {
+                    BrowserSource.Media -> indexed
+                    BrowserSource.Folder -> selected
+                    BrowserSource.Docs -> (indexed.filter { it.category == "PDF" || it.category == "Document" } + selected).distinctBy { it.uri }
+                }
+                sortBrowserFiles(input, order, increasing)
             }
-            browserListing(input, query, filter, sort, ascending)
+        }
+    }
+    val files by key(source, current) {
+        produceState(emptyList<DeviceMedia>(), sorted, query, filter) {
+            val input = sorted
+            val text = query
+            val category = filter
+            value = withContext(Dispatchers.Default) { filterBrowserFiles(input, text, category) }
         }
     }
     val fileCount = remember(files) { files.count { !it.isFolder } }
@@ -235,13 +253,13 @@ private fun BrowserCard(file: DeviceMedia, grid: Boolean, onTap: () -> Unit, onA
     }
     val thumbnail: @Composable () -> Unit = {
         if (file.category in listOf("Photo", "Video")) {
-            Thumb(file.uri, 160, Modifier.size(if (grid) 64.dp else 52.dp).clip(AuroraLayout.buttonShape), icon)
+            Thumb(file.uri, 160, Modifier.size(if (grid) 64.dp else 52.dp).clip(AuroraLayout.buttonShape), icon, file.modified)
         } else AuroraIconContainer(icon)
     }
     val metadata = remember(file) {
         listOfNotNull(file.size?.takeUnless { folder }?.let(::sizeText),
             file.modified?.let { DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(it * 1000)) },
-            file.folder?.trimEnd('/')).joinToString(" · ")
+            file.folder?.trimEnd('/') ?: if (folder) null else "Folder unavailable").joinToString(" · ")
     }
     val info: @Composable () -> Unit = {
         Text(file.name, color = TextMain, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -260,7 +278,7 @@ private fun BrowserCard(file: DeviceMedia, grid: Boolean, onTap: () -> Unit, onA
                     BrowserAction.View -> true
                     BrowserAction.Edit -> file.cleanableFormat && editable != false
                     BrowserAction.Remove -> file.cleanableFormat
-                    BrowserAction.Compress -> family(file.name, file.mime) != FileFamily.OTHER
+                    BrowserAction.Compress -> file.compressibleFormat
                 } }.forEach { action ->
                     DropdownMenuItem(enabled = action != BrowserAction.Edit || editable == true,
                         text = { Text(action.name) }, onClick = { menu = false; onAction(action) })

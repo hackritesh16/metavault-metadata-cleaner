@@ -21,7 +21,24 @@ internal val DeviceMedia.isFolder get() = mime == Document.MIME_TYPE_DIR
 internal val DeviceMedia.cleanableFormat get() = (size == null || size <= MetadataEngine.MAX_BYTES) &&
     MetadataEngine.kindOf(name, mime) !in setOf(MetadataEngine.Kind.UNSUPPORTED, MetadataEngine.Kind.OTHER_MEDIA)
 
-internal fun browserListing(files: List<DeviceMedia>, query: String, filter: String, sort: BrowserSort, ascending: Boolean): List<DeviceMedia> {
+internal val DeviceMedia.compressibleFormat: Boolean
+    get() {
+        val limit = when (family(name, mime)) {
+            FileFamily.IMAGE, FileFamily.VIDEO -> TRANSFORM_LIMIT
+            FileFamily.PDF, FileFamily.OFFICE -> MetadataEngine.MAX_BYTES
+            FileFamily.OTHER -> return false
+        }
+        return size == null || size in 1..limit
+    }
+
+internal fun filterBrowserFiles(files: List<DeviceMedia>, query: String, filter: String): List<DeviceMedia> {
+    val needle = query.trim()
+    if (needle.isEmpty() && filter.isEmpty()) return files
+    return files.filter { (it.isFolder || filter.isEmpty() || it.category == filter) &&
+        it.name.contains(needle, ignoreCase = true) }
+}
+
+internal fun sortBrowserFiles(files: List<DeviceMedia>, sort: BrowserSort, ascending: Boolean): List<DeviceMedia> {
     val byName = compareBy(String.CASE_INSENSITIVE_ORDER, DeviceMedia::name)
     val order = when (sort) {
         BrowserSort.Name -> byName
@@ -29,11 +46,8 @@ internal fun browserListing(files: List<DeviceMedia>, query: String, filter: Str
         BrowserSort.Size -> compareBy<DeviceMedia> { it.size }
         BrowserSort.Type -> compareBy<DeviceMedia> { it.extension.ifBlank { it.mime } }
     }
-    val needle = query.trim()
-    return files.asSequence().filter { (it.isFolder || filter.isEmpty() || it.category == filter) &&
-        it.name.contains(needle, ignoreCase = true) }
-        .sortedWith(compareByDescending<DeviceMedia> { it.isFolder }
-            .then(if (ascending) order else order.reversed()).then(byName).thenBy { it.uri.toString() }).toList()
+    return files.sortedWith(compareByDescending<DeviceMedia> { it.isFolder }
+            .then(if (ascending) order else order.reversed()).then(byName).thenBy { it.uri.toString() })
 }
 
 private fun category(mime: String) = when {
