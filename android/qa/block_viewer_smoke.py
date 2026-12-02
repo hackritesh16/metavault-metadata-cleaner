@@ -16,7 +16,7 @@ def png_chunk(kind, data):
     return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
 
-def select(*labels, tap=False, scroll=False, document_name=False):
+def select(*labels, tap=False, scroll=False, document_name=False, frontmost=False):
     seen = []
     for _ in range(14 if scroll else 5):
         try:
@@ -26,7 +26,12 @@ def select(*labels, tap=False, scroll=False, document_name=False):
             time.sleep(.4)
             continue
         seen = []
-        for node in root.iter("node"):
+        nodes = list(root.iter("node"))
+        # A DocumentsUI drawer overlays the current folder title with the same name.
+        for node in reversed(nodes) if frontmost else nodes:
+            x1, y1, x2, y2 = bounds(node)
+            if x2 <= x1 or y2 <= y1:
+                continue
             text = (node.get("text", "") + "\n" + node.get("content-desc", "")).strip()
             if not text:
                 continue
@@ -38,7 +43,6 @@ def select(*labels, tap=False, scroll=False, document_name=False):
             if not any(label.casefold() in lines for label in labels):
                 continue
             if tap:
-                x1, y1, x2, y2 = bounds(node)
                 shell("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
             return
         if scroll:
@@ -143,14 +147,13 @@ def check_sources():
     shell("am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
     select("Browse", tap=True)
     select("Folder", tap=True)
-    select("Show roots", tap=True)
-    select("Downloads", tap=True)
-    select(folder, tap=True, document_name=True)
-    select("Select", "Use this folder", "Select folder", f'Allow access to "{folder}"', tap=True)
+    # The preceding export granted Downloads. Accept that root, then exercise MetaVault's own folder navigation.
+    select('Allow access to "Downloads"', "Select", "Use this folder", "Select folder", tap=True)
     try:
         select("Allow", tap=True)
     except AssertionError:
         pass
+    select(folder, tap=True, scroll=True)
     select("Nested", tap=True, scroll=True)
     select("BrowserNote.txt", scroll=True)
     shell("input", "keyevent", "4")
@@ -158,7 +161,7 @@ def check_sources():
     select("Docs", tap=True)
     select("Choose document", tap=True)
     select("Show roots", tap=True)
-    select("Downloads", tap=True)
+    select("Downloads", tap=True, frontmost=True)
     select(folder, tap=True, document_name=True)
     select("Nested", tap=True, document_name=True)
     select("BrowserNote.txt", "BrowserNote", tap=True, document_name=True)

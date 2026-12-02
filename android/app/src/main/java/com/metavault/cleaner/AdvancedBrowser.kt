@@ -94,9 +94,24 @@ internal fun AdvancedBrowser(
         reading = true
         error = null
         try {
+            val parentName = names.lastOrNull()
+            val rootFolder = path.size == 1
+            var rootTitle: String? = null
             val (rows, warning) = withContext(Dispatchers.IO) {
                 when (source) {
-                    BrowserSource.Folder -> (current?.let { readBrowserEntries(context, Uri.parse(it), true, names.lastOrNull()) } ?: emptyList()) to null
+                    BrowserSource.Folder -> {
+                        val entries = current?.let {
+                            val directory = Uri.parse(it)
+                            if (rootFolder) {
+                                rootTitle = context.contentResolver.query(directory,
+                                    arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { cursor ->
+                                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                                }
+                            }
+                            readBrowserEntries(context, directory, true, rootTitle ?: parentName)
+                        }.orEmpty()
+                        entries to null
+                    }
                     BrowserSource.Docs -> {
                         var unavailable = 0
                         val result = documents.flatMap { raw ->
@@ -109,6 +124,7 @@ internal fun AdvancedBrowser(
                     BrowserSource.Media -> emptyList<DeviceMedia>() to null
                 }
             }
+            rootTitle?.let { names = arrayListOf(it) }
             providerRows = rows
             error = warning
         } catch (e: CancellationException) { throw e }
