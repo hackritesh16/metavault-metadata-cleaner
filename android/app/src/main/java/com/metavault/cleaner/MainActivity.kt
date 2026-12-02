@@ -306,6 +306,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     var mime by remember { mutableStateOf("image/jpeg") }
     var originPage by remember { mutableStateOf(Page.HOME) }
     var removeFrom by remember { mutableStateOf(Page.HOME) }
+    var editFrom by remember { mutableStateOf(Page.HOME) }
     // Quick Clean: pick any file and go straight to the Copy ready screen. Back from it returns to Home.
     var quickFlow by remember { mutableStateOf(false) }
     var preparedFrom by remember { mutableStateOf(Page.REMOVE) }
@@ -357,7 +358,8 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         else page = when (page) {
             Page.SAVE -> preparedFrom
             Page.REMOVE -> removeFrom
-            Page.EDIT, Page.VIEW -> originPage
+            Page.EDIT -> editFrom
+            Page.VIEW -> originPage
             in LibraryPages -> Page.BROWSE
             Page.ABOUT, Page.APPEARANCE -> Page.SETTINGS
             else -> Page.HOME
@@ -481,6 +483,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         if (busy) return
         quickFlow = false
         if (destination == Page.REMOVE) removeFrom = page
+        if (destination == Page.EDIT) editFrom = page
         if (page !in listOf(Page.VIEW, Page.EDIT, Page.REMOVE, Page.SAVE)) originPage = page
         pendingPage = destination
         readyBytes = null
@@ -511,6 +514,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         }
         originPage = page
         if (destination == Page.REMOVE) removeFrom = page
+        if (destination == Page.EDIT) editFrom = page
         quickFlow = false
         selectedUri = item.uri
         fileName = item.name
@@ -850,6 +854,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                             page = when (page) {
                                                 Page.SAVE -> preparedFrom
                                                 Page.REMOVE -> removeFrom
+                                                Page.EDIT -> editFrom
                                                 else -> originPage
                                             }
                                         }) { Text("Back") }
