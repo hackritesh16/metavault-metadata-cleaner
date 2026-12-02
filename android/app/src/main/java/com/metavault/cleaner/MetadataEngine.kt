@@ -106,7 +106,12 @@ object MetadataEngine {
         "Copyright" to ExifInterface.TAG_COPYRIGHT,
         "Description" to ExifInterface.TAG_IMAGE_DESCRIPTION,
         "Software" to ExifInterface.TAG_SOFTWARE,
-        "Date taken" to ExifInterface.TAG_DATETIME_ORIGINAL
+        "Date taken" to ExifInterface.TAG_DATETIME_ORIGINAL,
+        "Camera make" to ExifInterface.TAG_MAKE,
+        "Camera model" to ExifInterface.TAG_MODEL,
+        "User comment" to ExifInterface.TAG_USER_COMMENT,
+        "Date digitized" to ExifInterface.TAG_DATETIME_DIGITIZED,
+        "Image unique ID" to ExifInterface.TAG_IMAGE_UNIQUE_ID
     )
 
     private fun readExif(bytes: ByteArray): ExifInterface? =
@@ -496,7 +501,7 @@ object MetadataEngine {
 
     /** Returns the metadata currently inside the file. An empty list means none found, not that the format is unsupported. */
     fun inspect(context: Context, uri: Uri, name: String, mime: String): List<MetaField> =
-        when (kindOf(name, mime)) {
+        SensitiveScan.annotate(when (kindOf(name, mime)) {
             Kind.IMAGE -> inspectImage(load(context, uri))
             Kind.OFFICE -> inspectOffice(load(context, uri))
             Kind.PDF -> PdfMetadata.inspect(context, load(context, uri))
@@ -517,7 +522,7 @@ object MetadataEngine {
             }
             Kind.OTHER_MEDIA -> inspectMedia(context, uri)
             Kind.UNSUPPORTED -> emptyList()
-        }
+        })
 
     /** Returns null when cleaning is not implemented for this format; the file is never touched in that case. */
     fun clean(context: Context, uri: Uri, name: String, mime: String): CleanResult? =

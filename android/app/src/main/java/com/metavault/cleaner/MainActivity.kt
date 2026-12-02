@@ -306,6 +306,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     var mime by remember { mutableStateOf("image/jpeg") }
     var originPage by remember { mutableStateOf(Page.HOME) }
     var removeFrom by remember { mutableStateOf(Page.HOME) }
+    var editFrom by remember { mutableStateOf(Page.HOME) }
     // Quick Clean: pick any file and go straight to the Copy ready screen. Back from it returns to Home.
     var quickFlow by remember { mutableStateOf(false) }
     var preparedFrom by remember { mutableStateOf(Page.REMOVE) }
@@ -357,7 +358,8 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         else page = when (page) {
             Page.SAVE -> preparedFrom
             Page.REMOVE -> removeFrom
-            Page.EDIT, Page.VIEW -> originPage
+            Page.EDIT -> editFrom
+            Page.VIEW -> originPage
             in LibraryPages -> Page.BROWSE
             Page.ABOUT, Page.APPEARANCE -> Page.SETTINGS
             else -> Page.HOME
@@ -481,6 +483,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         if (busy) return
         quickFlow = false
         if (destination == Page.REMOVE) removeFrom = page
+        if (destination == Page.EDIT) editFrom = page
         if (page !in listOf(Page.VIEW, Page.EDIT, Page.REMOVE, Page.SAVE)) originPage = page
         pendingPage = destination
         readyBytes = null
@@ -511,6 +514,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         }
         originPage = page
         if (destination == Page.REMOVE) removeFrom = page
+        if (destination == Page.EDIT) editFrom = page
         quickFlow = false
         selectedUri = item.uri
         fileName = item.name
@@ -850,11 +854,16 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                             page = when (page) {
                                                 Page.SAVE -> preparedFrom
                                                 Page.REMOVE -> removeFrom
+                                                Page.EDIT -> editFrom
                                                 else -> originPage
                                             }
                                         }) { Text("Back") }
-                                        Text(page.label, style = MaterialTheme.typography.headlineMedium, color = TextMain)
-                                        MetadataFileInfo(uri, fileName, mime)
+                                        if (page == Page.VIEW) {
+                                            MetadataInspectorTitle()
+                                        } else {
+                                            Text(page.label, style = MaterialTheme.typography.headlineMedium, color = TextMain)
+                                            MetadataFileInfo(uri, fileName, mime)
+                                        }
                                         if (metadataJob != null) {
                                             AuroraLoadingLabel("Preparing a copy…")
                                             AuroraTextButton(onClick = { metadataJob?.cancel() }) { Text("Cancel preparation") }
@@ -876,13 +885,35 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                         inspectError?.let { Text(it, color = Warn) }
                                         when (page) {
                                             Page.VIEW -> {
+                                                MetadataInspectorHeader(fileName, mime, kind, fields.orEmpty())
                                                 if (!inspecting && inspectError == null) MetadataGroups(fields.orEmpty(), kind)
-                                                if (kind == MetadataEngine.Kind.IMAGE) {
-                                                    if (!hasLocationAccess) AuroraTextButton(onClick = { locationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) }) { Text("Allow location metadata") }
-                                                    AdvancedMetadataEntry(uri, enabled = !busy, background = { AuroraBackground({ 0f }, customPhotoBitmap, previewThemes) })
+                                                if (kind == MetadataEngine.Kind.IMAGE && !hasLocationAccess)
+                                                    AuroraTextButton(onClick = { locationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) }) { Text("Allow location metadata") }
+                                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                    Button(onClick = { enter(Page.EDIT) },
+                                                        enabled = editAvailable && !busy && !inspecting && inspectError == null,
+                                                        modifier = Modifier.weight(1f).heightIn(min = AuroraLayout.actionHeight)
+                                                            .clip(AuroraLayout.buttonShape)
+                                                            .background(Brush.horizontalGradient(listOf(
+                                                                androidx.compose.ui.graphics.lerp(Accent, Color.Black, 0.22f),
+                                                                androidx.compose.ui.graphics.lerp(AccentSoft, Color.Black, 0.38f)))),
+                                                        colors = ButtonDefaults.buttonColors(
+                                                            containerColor = Color.Transparent,
+                                                            disabledContainerColor = Surface2,
+                                                            contentColor = TextMain,
+                                                            disabledContentColor = Muted)) {
+                                                        Icon(Icons.Default.Edit, null)
+                                                        Spacer(Modifier.width(6.dp))
+                                                        Text("Edit Metadata", maxLines = 2, style = MaterialTheme.typography.labelMedium)
+                                                    }
+                                                    Button(onClick = { enter(Page.REMOVE) },
+                                                        enabled = supported && !busy && !inspecting && inspectError == null,
+                                                        modifier = Modifier.weight(1f).heightIn(min = AuroraLayout.actionHeight)) {
+                                                        Icon(Icons.Default.CleaningServices, null)
+                                                        Spacer(Modifier.width(6.dp))
+                                                        Text("Remove Metadata")
+                                                    }
                                                 }
-                                                AuroraGlassButton("Remove Metadata", Icons.Default.CleaningServices, { enter(Page.REMOVE) },
-                                                    enabled = supported && !busy && !inspecting && inspectError == null)
                                             }
                                             Page.REMOVE -> {
                                                 if (kind == MetadataEngine.Kind.MP4 && !mp4WithinLimit)

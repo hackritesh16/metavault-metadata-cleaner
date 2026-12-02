@@ -4,7 +4,19 @@ import android.content.Context
 import android.net.Uri
 import android.webkit.MimeTypeMap
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.ui.Alignment
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -167,33 +179,104 @@ internal fun MetadataRemovalSummary(kind: MetadataEngine.Kind, fields: List<Meta
     }
 }
 @Composable
-internal fun MetadataEditor(kind: MetadataEngine.Kind, editable: Boolean, fields: List<MetaField>?, values: MutableMap<String,String>, busy: Boolean) {
+internal fun MetadataEditor(kind: MetadataEngine.Kind, editable: Boolean, fields: List<MetaField>?, values: MutableMap<String, String>, busy: Boolean) {
     if (fields == null) return
-    val labels: Set<String> = if (kind == MetadataEngine.Kind.IMAGE) MetadataEngine.EDITABLE_IMAGE_TAGS.keys else MetadataEngine.editableFields(kind).toSet()
-    if (!editable) {
-        Text("Editing is unavailable for this file.", color = Muted)
-    } else {
+    val editableKeys: Set<String> = if (kind == MetadataEngine.Kind.IMAGE)
+        MetadataEngine.EDITABLE_IMAGE_TAGS.keys else MetadataEngine.editableFields(kind).toSet()
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val groups = remember(kind, fields, editableKeys) {
+        val existing = fields.filter { it.key !in editableKeys }
+        groupMetadata(kind, existing)
+    }
+
+    if (editable && editableKeys.isNotEmpty()) {
+        var editorsOpen by rememberSaveable(kind) { mutableStateOf(false) }
         AuroraGlassCard {
-            labels.forEach { label ->
-                OutlinedTextField(value = values[label].orEmpty(), onValueChange = { values[label] = it },
-                    label = { Text(label) }, enabled = !busy, singleLine = true, modifier = Modifier.fillMaxWidth())
+            AuroraTextButton(onClick = { editorsOpen = !editorsOpen }) {
+                Text("Editable metadata (${editableKeys.size}) · " + if (editorsOpen) "Show less" else "Show more")
+            }
+            if (editorsOpen) editableKeys.forEach { label ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    OutlinedTextField(value = values[label].orEmpty(), onValueChange = { values[label] = it },
+                        label = { Text(label) }, enabled = !busy, singleLine = false,
+                        modifier = Modifier.weight(1f))
+                    IconButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(values[label].orEmpty())) }) {
+                        Icon(androidx.compose.material.icons.Icons.Default.ContentCopy,
+                            contentDescription = "Copy $label", tint = AccentSoft)
+                    }
+                }
+            }
+        }
+    } else {
+        Text("Editing is unavailable for this file. You can still inspect and copy its metadata.", color = Muted)
+    }
+
+    if (groups.isEmpty() && fields.isEmpty()) Text("No metadata detected.", color = Muted)
+    groups.forEach { (title, group) ->
+        var expanded by rememberSaveable(kind, title) { mutableStateOf(false) }
+        AuroraGlassCard {
+            AuroraTextButton(onClick = { expanded = !expanded }) {
+                Text("$title (${group.size}) · " + if (expanded) "Show less" else "Show more")
+            }
+            if (expanded) group.forEachIndexed { index, field ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(field.key, color = Muted, style = MaterialTheme.typography.labelMedium)
+                        Text(field.value, color = TextMain, style = TechnicalLabel, softWrap = true)
+                    }
+                    IconButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(field.value)) }) {
+                        Icon(androidx.compose.material.icons.Icons.Default.ContentCopy,
+                            contentDescription = "Copy ${field.key}", tint = AccentSoft)
+                    }
+                }
+                if (index != group.lastIndex) HorizontalDivider(color = Muted.copy(alpha = 0.18f))
             }
         }
     }
-    ReadOnlyMetadata(readOnlyMetadata(fields, labels, editable))
 }
 
+/** Compact, read-only metadata inspector heading; the complete detected fields remain in MetadataGroups. */
 @Composable
-private fun ReadOnlyMetadata(fields: List<MetaField>) {
-    if (fields.isEmpty()) return
-    var expanded by rememberSaveable { mutableStateOf(false) }
+internal fun MetadataInspectorHeader(name: String, mime: String, kind: MetadataEngine.Kind, fields: List<MetaField>) {
     AuroraGlassCard {
-        Text("Read-only metadata (${fields.size})", style = MaterialTheme.typography.titleMedium)
-        Text("Shown for reference only. MetaVault cannot edit these fields.", color = Muted, style = MaterialTheme.typography.bodySmall)
-        AuroraTextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Show less" else "Show more") }
-        if (expanded) fields.forEach {
-            Text(it.key, style = MaterialTheme.typography.labelMedium, color = Muted)
-            Text(it.value, style = TechnicalLabel)
+        Text(name, color = TextMain, style = MaterialTheme.typography.titleMedium,
+            maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        Text("${metadataExtensionOrType(name, mime)} · ${fields.size} embedded metadata field(s)",
+            color = Muted, style = MaterialTheme.typography.bodySmall)
+        Text(
+            if (kind == MetadataEngine.Kind.UNSUPPORTED || kind == MetadataEngine.Kind.OTHER_MEDIA)
+                "Metadata inspection only · Cleaning unavailable for this format"
+            else "Metadata detected on this device · Only supported fields can be removed",
+            color = Clean, style = MaterialTheme.typography.bodySmall
+        )
+    }
+}
+
+private fun metadataExtensionOrType(name: String, mime: String): String =
+    name.substringAfterLast('.', "").takeIf { it.isNotBlank() }?.uppercase(java.util.Locale.ROOT)
+        ?: mime.ifBlank { "Unknown format" }
+
+/** Theme-reactive inspector title with a soft glowing gradient underline. */
+@Composable
+internal fun MetadataInspectorTitle() {
+    val start = AccentSoft
+    val end = Accent
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Metadata Inspector",
+            style = MaterialTheme.typography.headlineMedium.merge(
+                TextStyle(brush = Brush.horizontalGradient(listOf(start, end)),
+                    fontWeight = FontWeight.Bold)),
+            maxLines = 1)
+        Canvas(Modifier.fillMaxWidth(0.64f).height(12.dp)) {
+            val from = androidx.compose.ui.geometry.Offset(0f, size.height / 2f)
+            val to = androidx.compose.ui.geometry.Offset(size.width, size.height / 2f)
+            drawLine(Brush.horizontalGradient(listOf(start.copy(alpha = 0.0f),
+                start.copy(alpha = 0.28f), end.copy(alpha = 0.0f))),
+                start = from, end = to, strokeWidth = size.height)
+            drawLine(Brush.horizontalGradient(listOf(start, end.copy(alpha = 0.0f))),
+                start = from, end = to, strokeWidth = 2.dp.toPx())
         }
     }
 }

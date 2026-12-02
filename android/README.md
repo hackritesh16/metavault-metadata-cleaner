@@ -99,5 +99,3 @@ selection, revoked access, background persistence, exports or backup restoration
 No universal metadata removal or Metadata2Go feature parity is claimed. Persistent
 export history, video/PDF engines, full document
 sanitization, conversion memory/orientation checks and release signing remain work.
-
-<!-- CI rebuild requested for main branch; no application source changes. -->

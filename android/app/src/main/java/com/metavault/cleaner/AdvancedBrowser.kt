@@ -7,6 +7,7 @@ import android.provider.DocumentsContract
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
@@ -19,6 +20,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -164,7 +166,7 @@ internal fun AdvancedBrowser(
         if (previous != criteria) { previous = ArrayList(criteria); scroll.scrollToItem(0) }
     }
     LazyVerticalGrid(columns = if (grid) GridCells.Adaptive(152.dp) else GridCells.Fixed(1), state = scroll,
-        contentPadding = PaddingValues(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
         item(key = "toolbar", span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -174,7 +176,7 @@ internal fun AdvancedBrowser(
                         Text(pickingFor?.let { "Choose a file for $it" } ?: "Tap a file to inspect metadata", color = Muted, style = MaterialTheme.typography.bodySmall)
                     }
                     Box {
-                        IconButton(onClick = { ordering = true }) { Icon(Icons.Default.Sort, "Sort files") }
+                        IconButton(onClick = { ordering = true }) { Icon(Icons.Default.Sort, "Sort files", tint = TextMain) }
                         DropdownMenu(ordering, { ordering = false }) {
                             BrowserSort.entries.forEach { choice ->
                                 DropdownMenuItem(text = { Text(choice.name) }, trailingIcon = { if (sort == choice) Icon(Icons.Default.Check, null) },
@@ -187,9 +189,9 @@ internal fun AdvancedBrowser(
                             }
                         }
                     }
-                    IconButton(onClick = { grid = !grid }) { Icon(if (grid) Icons.Default.ViewList else Icons.Default.GridView, if (grid) "List view" else "Grid view") }
+                    IconButton(onClick = { grid = !grid }) { Icon(if (grid) Icons.Default.ViewList else Icons.Default.GridView, if (grid) "List view" else "Grid view", tint = AccentSoft) }
                     Box {
-                        IconButton(onClick = { options = true }) { Icon(Icons.Default.MoreVert, "Browser options") }
+                        IconButton(onClick = { options = true }) { Icon(Icons.Default.MoreVert, "Browser options", tint = TextMain) }
                         DropdownMenu(options, { options = false }) {
                             DropdownMenuItem(text = { Text("Open file picker") }, onClick = { options = false; onPick() })
                             DropdownMenuItem(text = { Text("Refresh") }, onClick = { options = false; onRefresh() })
@@ -199,16 +201,17 @@ internal fun AdvancedBrowser(
                         }
                     }
                 }
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     BrowserSource.entries.forEach { next ->
-                        FilterChip(selected = source == next, onClick = {
+                        FilterChip(modifier = Modifier.weight(1f).heightIn(min = 42.dp), selected = source == next, onClick = {
                             if (next == BrowserSource.Folder && (path.isEmpty() || source == next)) treePicker.launch(null)
                             else changeSource(next)
                         }, leadingIcon = { Icon(when (next) {
                             BrowserSource.Media -> Icons.Default.PhotoLibrary
                             BrowserSource.Docs -> Icons.Default.Description
                             BrowserSource.Folder -> Icons.Default.FolderOpen
-                        }, null, Modifier.size(18.dp)) }, label = { Text(next.name) })
+                        }, null, Modifier.size(16.dp), tint = if (source == next) Clean else AccentSoft) }, label = { Text(next.name, maxLines = 1) },
+                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Clean.copy(alpha = 0.18f), selectedLabelColor = Clean, containerColor = Surface2.copy(alpha = 0.3f), labelColor = TextMain))
                     }
                 }
                 if (source == BrowserSource.Docs) AuroraTextButton(onClick = { docPicker.launch(arrayOf("application/*", "text/*")) }) { Text("Choose document") }
@@ -216,11 +219,15 @@ internal fun AdvancedBrowser(
                     if (path.size > 1) IconButton(onClick = { up() }) { Icon(Icons.Default.ArrowUpward, "Parent folder") }
                     Text(names.joinToString(" / "), color = TextMain, style = MaterialTheme.typography.labelLarge)
                 }
-                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
-                    leadingIcon = { Icon(Icons.Default.Search, null) }, label = { Text("Search by filename or extension") })
+                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().heightIn(min = 56.dp), singleLine = true,
+                    shape = RoundedCornerShape(20.dp),
+                    leadingIcon = { Icon(Icons.Default.Search, null, tint = Muted) },
+                    placeholder = { Text("Search by filename or extension…", maxLines = 1) },
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Clean, unfocusedBorderColor = Muted.copy(alpha = 0.5f)))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     browserFilters.forEach { (label, code) ->
-                        FilterChip(selected = code == filter, onClick = { filter = code }, label = { Text(label) })
+                        FilterChip(selected = code == filter, onClick = { filter = code }, label = { Text(label, maxLines = 1) },
+                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Clean.copy(alpha = 0.2f), selectedLabelColor = Clean, containerColor = Surface2.copy(alpha = 0.3f), labelColor = TextMain))
                     }
                 }
                 val pending = reading || (source != BrowserSource.Folder && loading)
@@ -278,12 +285,19 @@ private fun BrowserCard(file: DeviceMedia, grid: Boolean, onTap: () -> Unit, onA
             file.folder?.trimEnd('/') ?: if (folder) null else "Folder unavailable").joinToString(" · ")
     }
     val info: @Composable () -> Unit = {
-        Text(file.name, color = TextMain, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (metadata.isNotBlank()) Text(metadata, color = Muted, style = MaterialTheme.typography.bodySmall)
+        Text(file.name, color = TextMain, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (metadata.isNotBlank()) Text(metadata, color = Muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (!folder) {
             val type = file.extension.uppercase(Locale.ROOT).ifBlank { file.mime }
-            Text("$type · " + if (file.cleanableFormat) "Cleaning supported for format" else "Metadata cleaning unavailable",
-                color = if (file.cleanableFormat) Clean else Muted, style = MaterialTheme.typography.labelSmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(type, color = AccentSoft, style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.background(AccentSoft.copy(alpha = 0.14f), RoundedCornerShape(12.dp)).padding(horizontal = 9.dp, vertical = 4.dp),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (file.cleanableFormat) "Cleanable" else "View only",
+                    color = if (file.cleanableFormat) Clean else Muted, style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.background((if (file.cleanableFormat) Clean else Muted).copy(alpha = 0.14f), RoundedCornerShape(12.dp)).padding(horizontal = 9.dp, vertical = 4.dp),
+                    maxLines = 1)
+            }
         }
     }
     val actions: @Composable () -> Unit = {
@@ -302,7 +316,7 @@ private fun BrowserCard(file: DeviceMedia, grid: Boolean, onTap: () -> Unit, onA
             }
         }
     }
-    AuroraGlassCard(onClick = onTap) {
+    AuroraGlassCard(modifier = Modifier, onClick = onTap) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             thumbnail()
             if (grid) Spacer(Modifier.weight(1f)) else Column(Modifier.weight(1f)) { info() }
