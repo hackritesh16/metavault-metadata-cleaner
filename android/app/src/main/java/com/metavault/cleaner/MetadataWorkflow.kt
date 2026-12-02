@@ -124,7 +124,7 @@ internal fun MetadataGroups(fields: List<MetaField>, kind: MetadataEngine.Kind) 
 @Composable
 internal fun MetadataRemovalSummary(kind: MetadataEngine.Kind, fields: List<MetaField>) {
     AuroraGlassCard {
-        Text("Cleaning scope", style = MaterialTheme.typography.titleMedium)
+        Text("Metadata removal preview", style = MaterialTheme.typography.titleMedium, color = TextMain)
         Text(when (kind) {
             MetadataEngine.Kind.IMAGE -> "Remove supported EXIF, GPS and embedded metadata blocks. Orientation and some format-specific data may remain."
             MetadataEngine.Kind.MP3 -> "Remove supported ID3v1 and ID3v2 tags while preserving audio frames."
@@ -132,8 +132,7 @@ internal fun MetadataRemovalSummary(kind: MetadataEngine.Kind, fields: List<Meta
             MetadataEngine.Kind.PDF -> "Clear document Info and catalog XMP. Page content and attachments remain."
             MetadataEngine.Kind.OFFICE -> "Clear supported Office core and application properties. Embedded files and revision history remain."
             else -> "This format is available for inspection only."
-        })
-        // This is intentionally a short removal preview, not the full View Metadata inspector.
+        }, color = Muted)
         val candidates = fields.filter { f ->
             f.key in MetadataEngine.editableFields(kind) ||
                 f.key in MetadataEngine.EDITABLE_IMAGE_TAGS ||
@@ -141,25 +140,32 @@ internal fun MetadataRemovalSummary(kind: MetadataEngine.Kind, fields: List<Meta
                     .any { token -> f.key.contains(token, ignoreCase = true) }
         }
         Text("Detected metadata: ${fields.size} fields", color = Muted)
-        if (candidates.isNotEmpty()) {
-            Text("Potentially removable fields (${candidates.size}):", color = TextMain)
-            candidates.take(5).forEach { field ->
+        // Show real metadata even when the field names are not in the removal-name heuristic.
+        // These are inspection samples, not a promise that every displayed field is removable.
+        val previewFields = if (candidates.isNotEmpty()) candidates else fields
+        if (previewFields.isNotEmpty()) {
+            Text("Metadata preview", style = MaterialTheme.typography.titleSmall, color = TextMain)
+            previewFields.take(5).forEachIndexed { index, field ->
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier.fillMaxWidth().wrapContentHeight().padding(vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.Top
                 ) {
-                    Text(field.key, modifier = Modifier.weight(0.44f), color = Muted, style = MaterialTheme.typography.bodySmall)
-                    Text(field.value, modifier = Modifier.weight(0.56f), color = TextMain,
-                        style = MaterialTheme.typography.bodySmall, maxLines = 2,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text(field.key, modifier = Modifier.weight(0.43f),
+                        color = Muted, style = MaterialTheme.typography.bodySmall, softWrap = true)
+                    Text(field.value, modifier = Modifier.weight(0.57f),
+                        color = TextMain, style = TechnicalLabel, softWrap = true)
                 }
+                if (index < minOf(previewFields.size, 5) - 1)
+                    HorizontalDivider(color = Muted.copy(alpha = 0.18f))
             }
-            if (candidates.size > 5) Text("And ${candidates.size - 5} more detected fields", color = Muted)
-        } else Text("No common removable fields identified. Cleaning support depends on the file format.", color = Muted)
-        Text("Only supported metadata is removed. Review the prepared copy in Advanced Save.", color = Muted)
+            if (fields.size > 5) Text("Showing a short preview. View Metadata displays all detected fields.", color = Muted)
+        } else {
+            Text("No metadata fields were detected in this file.", color = Muted)
+        }
+        Text("Cleaning removes only metadata supported by this format. Review the prepared copy in Advanced Save.", color = Muted)
     }
 }
-
 @Composable
 internal fun MetadataEditor(kind: MetadataEngine.Kind, editable: Boolean, fields: List<MetaField>?, values: MutableMap<String,String>, busy: Boolean) {
     if (fields == null) return
