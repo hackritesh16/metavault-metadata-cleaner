@@ -496,7 +496,7 @@ object MetadataEngine {
 
     /** Returns the metadata currently inside the file. An empty list means none found, not that the format is unsupported. */
     fun inspect(context: Context, uri: Uri, name: String, mime: String): List<MetaField> =
-        SensitiveScan.annotate(when (kindOf(name, mime)) {
+        when (kindOf(name, mime)) {
             Kind.IMAGE -> inspectImage(load(context, uri))
             Kind.OFFICE -> inspectOffice(load(context, uri))
             Kind.PDF -> PdfMetadata.inspect(context, load(context, uri))
@@ -517,7 +517,7 @@ object MetadataEngine {
             }
             Kind.OTHER_MEDIA -> inspectMedia(context, uri)
             Kind.UNSUPPORTED -> emptyList()
-        })
+        }
 
     /** Returns null when cleaning is not implemented for this format; the file is never touched in that case. */
     fun clean(context: Context, uri: Uri, name: String, mime: String): CleanResult? =
