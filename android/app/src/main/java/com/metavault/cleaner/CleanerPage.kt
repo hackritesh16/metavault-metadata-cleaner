@@ -13,6 +13,14 @@ internal enum class CleanerGroup(val label: String, val types: Array<String>) {
     Visual("Photo / Video", arrayOf("image/*", "video/*")),
     Documents("PDF / Audio / Documents", arrayOf("application/pdf", "audio/*", BatchFormat.DOCX.mime, BatchFormat.XLSX.mime, BatchFormat.PPTX.mime));
 
+    fun typesFor(action: BrowserAction): Array<String> {
+        if (action == BrowserAction.View) return types
+        return when (this) {
+            Visual -> arrayOf("image/jpeg", "image/png", "image/webp", "video/mp4")
+            Documents -> arrayOf("application/pdf", "audio/mpeg", BatchFormat.DOCX.mime, BatchFormat.XLSX.mime, BatchFormat.PPTX.mime)
+        }
+    }
+
     fun includes(name: String, mime: String): Boolean = when (this) {
         Visual -> mime.startsWith("image/") || mime.startsWith("video/") || family(name, mime) in setOf(FileFamily.IMAGE, FileFamily.VIDEO)
         Documents -> mime.startsWith("audio/") || family(name, mime) in setOf(FileFamily.AUDIO, FileFamily.PDF, FileFamily.OFFICE)
@@ -21,17 +29,17 @@ internal enum class CleanerGroup(val label: String, val types: Array<String>) {
 
 @Composable
 internal fun CleanerDashboard(
-    name: String?, mime: String, onAction: (CleanerGroup, BrowserAction) -> Unit,
+    name: String?, mime: String, group: CleanerGroup, onGroup: (CleanerGroup) -> Unit,
+    onAction: (CleanerGroup, BrowserAction) -> Unit,
     onConvert: () -> Unit, onBatch: () -> Unit, queueTotal: Int, complete: Int, running: Boolean
 ) {
-    var group by rememberSaveable { mutableStateOf(CleanerGroup.Visual) }
     var formats by rememberSaveable { mutableStateOf(false) }
     Text("Cleaner", style = MaterialTheme.typography.headlineMedium, color = TextMain)
     AuroraGlassCard {
         Text("Metadata Cleaner & Editor", style = MaterialTheme.typography.titleLarge, color = TextMain)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CleanerGroup.entries.forEach { choice ->
-                FilterChip(selected = group == choice, onClick = { group = choice }, label = { Text(choice.label) })
+                FilterChip(selected = group == choice, onClick = { onGroup(choice) }, label = { Text(choice.label) })
             }
         }
         val current = name?.takeIf { group.includes(it, mime) }

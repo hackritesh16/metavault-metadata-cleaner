@@ -44,7 +44,7 @@ internal fun transformAudio(input: File, output: File, plan: TransformPlan, acti
     runMediaEncoder(args, output, estimate, active, progress)
     val after = audioTrack(output)
     check(after.codec == (if (flac) "flac" else "aac") && after.channels == before.channels &&
-        (if (flac) after.sampleRate == before.sampleRate else true) &&
-        abs(after.seconds - before.seconds) <= maxOf(.15, 2048.0 / before.sampleRate)) { "Audio verification failed." }
+        (!flac || after.sampleRate == before.sampleRate) &&
+        abs(after.seconds - before.seconds) <= maxOf(0.15, 2048.0 / before.sampleRate)) { "Audio verification failed." }
     return "${after.codec.uppercase()} · ${after.channels} ch · ${after.sampleRate} Hz · verified duration"
 }

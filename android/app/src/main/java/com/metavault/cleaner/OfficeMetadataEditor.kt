@@ -192,24 +192,48 @@ internal object OfficeMetadataEditor {
                 "Custom properties, revision history and embedded content are not sanitized.")
     }
 
-    /** Reparse a cleaned OOXML copy and verify the document body and every non-property ZIP part. */
+    private data class PartDigest(val name: String, val method: Int, val digest: String?)
+
+    private fun cleanManifest(bytes: ByteArray): List<PartDigest> {
+        val parts = mutableListOf<PartDigest>()
+        val names = HashSet<String>()
+        val buffer = ByteArray(32 * 1024)
+        val hash = java.security.MessageDigest.getInstance("SHA-256")
+        var expanded = 0L
+        ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null) {
+                val name = entry.name
+                require(parts.size < 20_000 && names.add(name) && !name.startsWith("/") &&
+                    !name.contains("../") && !name.startsWith("_xmlsignatures/", true)) { "Invalid or signed Office package" }
+                val property = name == CORE || name == "docProps/app.xml"
+                var length = 0L
+                hash.reset()
+                while (true) {
+                    val n = zip.read(buffer)
+                    if (n == -1) break
+                    length += n
+                    expanded += n
+                    require(n > 0 && length <= MetadataEngine.MAX_BYTES && expanded <= (128L shl 20)) {
+                        "Office archive exceeds verification limits"
+                    }
+                    if (!property) hash.update(buffer, 0, n)
+                }
+                parts += PartDigest(name, entry.method,
+                    if (property) null else java.util.Base64.getEncoder().encodeToString(hash.digest()))
+                entry = zip.nextEntry
+            }
+        }
+        return parts
+    }
+
+    /** Hash non-property parts in order without retaining their expanded content. */
     fun verifyClean(original: ByteArray, cleaned: ByteArray, extension: String) {
-        val before = readParts(original)
-        val after = readParts(cleaned)
-        require("[Content_Types].xml" in before.map { it.name } &&
-            documentPart(extension) in before.map { it.name }) {
+        val before = cleanManifest(original)
+        val names = before.map { it.name }.toSet()
+        require("[Content_Types].xml" in names && documentPart(extension) in names) {
             "The original Office file does not match its extension"
         }
-        check(before.size == after.size) { "Office ZIP part count changed during cleaning" }
-        before.zip(after).forEach { (source, result) ->
-            check(source.name == result.name && source.method == result.method) {
-                "Office ZIP part identity or compression changed"
-            }
-            if (source.name !in setOf(CORE, "docProps/app.xml")) {
-                check(source.bytes.contentEquals(result.bytes)) {
-                    "Office document content unexpectedly changed during metadata cleaning"
-                }
-            }
-        }
+        check(before == cleanManifest(cleaned)) { "Office package content changed during metadata cleaning" }
     }
 }

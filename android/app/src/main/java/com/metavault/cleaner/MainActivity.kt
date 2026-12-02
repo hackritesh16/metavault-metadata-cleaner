@@ -315,6 +315,8 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     var sourceFormatBytes by remember { mutableStateOf<ByteArray?>(null) }
     var sourceFormat by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var metadataJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var cleanerGroup by rememberSaveable { mutableStateOf(CleanerGroup.Visual) }
     var readyBytes by remember { mutableStateOf<ByteArray?>(null) }
     var outBase by remember { mutableStateOf("metavault-clean") }
     var outExt by remember { mutableStateOf("jpg") }
@@ -644,7 +646,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         if (edit && (!editAvailable || changes.isEmpty())) return
         busy = true
         status = if (edit) "Applying changes…" else "Preparing cleaned copy…"
-        scope.launch {
+        metadataJob = scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
                     val input = originalUri(context, uri)
@@ -665,10 +667,14 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                 status = result.note
                 preparedFrom = if (quickFlow) Page.HOME else page
                 page = Page.SAVE
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                status = "Metadata preparation cancelled."
+                if (quickFlow) { quickFlow = false; page = Page.HOME }
+                throw e
             } catch (e: Exception) {
                 status = e.localizedMessage ?: "Metadata processing failed."
                 if (quickFlow) { quickFlow = false; page = Page.HOME; say(status) }
-            } finally { busy = false }
+            } finally { metadataJob = null; busy = false }
         }
     }
     val quickPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -824,13 +830,15 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                     )
                                     Page.CLEANER -> CleanerDashboard(
                                         name = selectedUri?.let { fileName }, mime = mime,
+                                        group = cleanerGroup, onGroup = { cleanerGroup = it },
                                         onAction = { group, action ->
                                             val target = when (action) {
                                                 BrowserAction.Edit -> Page.EDIT
                                                 BrowserAction.Remove -> Page.REMOVE
                                                 else -> Page.VIEW
                                             }
-                                            enter(target, pick = selectedUri == null || !group.includes(fileName, mime), types = group.types)
+                                            val supported = action == BrowserAction.View || BatchFormat.resolve(fileName, mime) != null
+                                            enter(target, pick = !supported || !group.includes(fileName, mime), types = group.typesFor(action))
                                         },
                                         onConvert = { fileTools.open(selectedUri?.takeIf { family(fileName, mime) != FileFamily.OTHER }, converter = true) },
                                         onBatch = { batch.visible = true }, queueTotal = batch.selected.size,
@@ -847,6 +855,10 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                         }) { Text("Back") }
                                         Text(page.label, style = MaterialTheme.typography.headlineMedium, color = TextMain)
                                         MetadataFileInfo(uri, fileName, mime)
+                                        if (metadataJob != null) {
+                                            AuroraLoadingLabel("Preparing a copy…")
+                                            AuroraTextButton(onClick = { metadataJob?.cancel() }) { Text("Cancel preparation") }
+                                        }
                                         if (page != Page.SAVE) AuroraTextButton(enabled = !busy, onClick = {
                                             pendingPage = page
                                             picker.launch(arrayOf("*/*"))
