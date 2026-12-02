@@ -463,10 +463,10 @@ object MetadataEngine {
         }
 
     // ---------- Public API ----------
-    fun load(context: Context, uri: Uri): ByteArray {
+    fun load(context: Context, uri: Uri, limit: Long = MAX_BYTES): ByteArray {
         val size = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
-        check(size < 0 || size <= MAX_BYTES) { "File is larger than ${MAX_BYTES / (1024 * 1024)} MB limit" }
-        return context.contentResolver.openInputStream(uri)?.use { readBounded(it, MAX_BYTES) } ?: error("Could not read this file")
+        check(size < 0 || size <= limit) { "File is larger than the ${limit / (1024 * 1024)} MB processing limit" }
+        return context.contentResolver.openInputStream(uri)?.use { readBounded(it, limit) } ?: error("Could not read this file")
     }
 
     /** Enforce limits while reading, including providers with unknown or incorrect lengths. */

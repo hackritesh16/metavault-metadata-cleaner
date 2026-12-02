@@ -45,6 +45,8 @@ internal class BatchCleanerModel(application: Application) : AndroidViewModel(ap
     var originals by mutableStateOf(false)
     val stems = mutableStateMapOf<Uri, String>()
     val results = mutableStateListOf<BatchResult>()
+    var stage by mutableStateOf("")
+        private set
     var finished by mutableStateOf(false)
         private set
     val history = mutableStateOf(emptyList<HistoryEntry>())
@@ -118,10 +120,15 @@ internal class BatchCleanerModel(application: Application) : AndroidViewModel(ap
             try {
                 runBatch(selected, shouldStop = { stopRequested },
                     process = { item ->
+                        stage = "Reading"
                         val format = item.format
                         if (format == null) BatchResult(item.name, BatchStatus.SKIPPED, "Unsupported file format")
                         else withContext(Dispatchers.IO) {
-                            val copy = prepareBatchCopy(format, MetadataEngine.load(context, originalUri(context, item.uri)))
+                            val limit = minOf(MetadataEngine.MAX_BYTES, Runtime.getRuntime().maxMemory() / 8)
+                            val input = MetadataEngine.load(context, originalUri(context, item.uri), limit)
+                            withContext(Dispatchers.Main) { stage = "Cleaning" }
+                            val copy = prepareBatchCopy(format, input, context)
+                            withContext(Dispatchers.Main) { stage = "Saving and verifying" }
                             val destination = if (tree == null) {
                                 retainWriteGrant(context, item.uri)
                                 replaceVerified(context, item.uri, item.name, copy.bytes)
@@ -228,8 +235,18 @@ internal fun BatchCleanerDialog(model: BatchCleanerModel) {
                         model.finished -> "$saved saved · ${model.results.count { it.status == BatchStatus.SKIPPED }} skipped · " +
                             "${model.results.count { it.status == BatchStatus.FAILED }} failed · ${total - done} unprocessed"
                         total > 0 -> "$total selected. Review names and choose how to save."
-                        else -> "Select JPG, PNG, WebP, MP3 or Office files from your device."
+                        else -> "Choose images, MP4, MP3, PDF or Office files. Each output is reopened and verified."
                     }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
+                if (model.running || model.finished) {
+                    items(model.selected.drop(done), key = { it.uri.toString() }) { item ->
+                        val state = when {
+                            model.finished -> "Unprocessed"
+                            item.uri == model.selected.getOrNull(done)?.uri -> model.stage
+                            else -> "Queued"
+                        }
+                        Text("${item.name} · $state")
+                    }
                 }
                 if (!model.running && !model.loading && !model.finished && total > 0) {
                     item {

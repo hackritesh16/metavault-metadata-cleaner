@@ -107,7 +107,7 @@ internal fun FileToolsDialog(model: FileToolsSession) {
         )
 
     // Simple Mode is the default. Advanced keeps every existing control unchanged.
-    var simple by rememberSaveable { mutableStateOf(true) }
+    var simple by rememberSaveable { mutableStateOf(!model.converterOnly) }
     var simpleSettings by
         rememberSaveable(stateSaver = SimpleSettingsSaver) { mutableStateOf(SimpleSettings()) }
     var autoSave by rememberSaveable { mutableStateOf(false) }
@@ -123,6 +123,7 @@ internal fun FileToolsDialog(model: FileToolsSession) {
     var target by rememberSaveable { mutableStateOf("") }
     var unit by rememberSaveable { mutableStateOf("KB") }
     var image by rememberSaveable { mutableStateOf(Output.JPG) }
+    var audio by rememberSaveable { mutableStateOf(Output.M4A) }
     var video by rememberSaveable { mutableStateOf(Output.MP4) }
     var pdf by rememberSaveable { mutableStateOf(Output.PDF) }
     var compressPhotos by rememberSaveable { mutableStateOf(false) }
@@ -142,6 +143,7 @@ internal fun FileToolsDialog(model: FileToolsSession) {
             ?.takeIf { it.isFinite() && it >= 1 && it <= TRANSFORM_LIMIT }
             ?.toLong()
     val groups = model.sources.map { it.family }.toSet()
+    val audioLosslessOnly = groups == setOf(FileFamily.AUDIO) && audio == Output.FLAC
     val visual = groups.any { it == FileFamily.IMAGE || it == FileFamily.VIDEO } && !metadata
     val valid =
         (!visual ||
@@ -151,7 +153,7 @@ internal fun FileToolsDialog(model: FileToolsSession) {
                 Resize.PIXELS ->
                     width.toIntOrNull() in 1..8192 && (lock || height.toIntOrNull() in 1..8192)
                 Resize.RESOLUTION -> true
-            }) && (target.isBlank() || targetValue != null || metadata)
+            }) && (target.isBlank() || targetValue != null || metadata || audioLosslessOnly)
     val plan =
         TransformPlan(
             resize,
@@ -161,12 +163,13 @@ internal fun FileToolsDialog(model: FileToolsSession) {
             lock,
             resolution,
             quality,
-            if (metadata) null else targetValue,
+            if (metadata || audioLosslessOnly) null else targetValue,
             image,
             video,
             pdf,
             metadata,
             compressPhotos,
+            audio = audio,
             fitImageTarget = fitImages && image != Output.PDF && targetValue != null && !metadata,
         )
     val remaining = model.results.filter { it.source.uri !in model.saved }
@@ -302,7 +305,7 @@ internal fun FileToolsDialog(model: FileToolsSession) {
                                 }
                             }
                             if (model.sources.isNotEmpty()) {
-                                item {
+                                if (!model.converterOnly) item {
                                     SettingsCard("Processing mode") {
                                         ToolChoice(
                                             "Operation",
@@ -373,11 +376,11 @@ internal fun FileToolsDialog(model: FileToolsSession) {
                                             }
                                         }
                                     }
-                                if (!metadata && groups.any { it != FileFamily.OTHER })
+                                if (!metadata && !audioLosslessOnly && groups.any { it != FileFamily.OTHER })
                                     item {
                                         SettingsCard("Compression") {
                                             if (
-                                                FileFamily.VIDEO in groups ||
+                                                FileFamily.VIDEO in groups || (FileFamily.AUDIO in groups && audio == Output.M4A) ||
                                                     (FileFamily.IMAGE in groups &&
                                                         image !in listOf(Output.PNG, Output.PDF)) ||
                                                     (!metadata &&
@@ -495,6 +498,13 @@ internal fun FileToolsDialog(model: FileToolsSession) {
                                                     "Still images only. JPEG, HEIC, AVIF and PDF flatten transparency on white. HEIC and AVIF require a compatible device encoder.",
                                                     style = MaterialTheme.typography.bodySmall,
                                                 )
+                                            }
+                                            if (!metadata && FileFamily.AUDIO in groups) {
+                                                ToolChoice("Audio output", listOf("M4A", "FLAC"), audio.name) { audio = Output.valueOf(it) }
+                                                Text(if (audio == Output.M4A) "AAC bitrate follows quality and the optional size target."
+                                                    else "FLAC uses lossless encoding. Size depends on the signal and may increase.",
+                                                    style = MaterialTheme.typography.bodySmall)
+                                                Text("Exports one audio track. Artwork, chapters and tags are omitted.", color = Muted)
                                             }
                                             if (!metadata && FileFamily.VIDEO in groups) {
                                                 ToolChoice(

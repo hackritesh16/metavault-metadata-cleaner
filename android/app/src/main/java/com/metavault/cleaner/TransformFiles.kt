@@ -126,13 +126,14 @@ internal fun prepareTransform(
                         source.processingName,
                         if (source.seedExt == null) source.mime else null,
                     ) ?: error("Metadata cleaning is unsupported for this format.")
-                val copy = prepareBatchCopy(kind, local.readBytes())
+                val copy = prepareBatchCopy(kind, local.readBytes(), context)
                 result.writeBytes(copy.bytes)
                 copy.scope
             } else
                 when (source.family) {
                     FileFamily.IMAGE -> transformImage(local, result, plan, active)
                     FileFamily.VIDEO -> transformVideo(local, result, plan, active, progress)
+                    FileFamily.AUDIO -> transformAudio(local, result, plan, active, progress)
                     FileFamily.PDF -> transformPdf(context, local, result, plan, active)
                     FileFamily.OFFICE -> transformOffice(local, result, source.ext, active)
                     else -> error("Unsupported input format.")

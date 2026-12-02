@@ -162,6 +162,7 @@ internal fun readFileToolPreview(
                     }
                     .orEmpty()
             )
+        type == FileFamily.AUDIO -> FileToolPreview("Audio track · audio has no pixel dimensions")
         type == FileFamily.OFFICE ->
             FileToolPreview(officeExcerpt(context, uri) ?: "Document preview unavailable")
         else -> FileToolPreview("Preview unavailable")

@@ -7,7 +7,7 @@ import kotlinx.coroutines.CancellationException
 
 internal enum class BatchFormat(val extension: String, val mime: String) {
     JPEG("jpg", "image/jpeg"), PNG("png", "image/png"), WEBP("webp", "image/webp"),
-    MP3("mp3", "audio/mpeg"),
+    MP3("mp3", "audio/mpeg"), PDF("pdf", "application/pdf"), MP4("mp4", "video/mp4"),
     DOCX("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
     XLSX("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
     PPTX("pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation");
@@ -26,7 +26,8 @@ internal enum class BatchFormat(val extension: String, val mime: String) {
 internal data class PreparedCopy(val bytes: ByteArray, val scope: String)
 
 internal fun prepareBatchCopy(
-    format: BatchFormat, input: ByteArray, readJpegOrientation: (ByteArray) -> Int = MetadataEngine::jpegOrientation
+    format: BatchFormat, input: ByteArray, context: android.content.Context? = null,
+    readJpegOrientation: (ByteArray) -> Int = MetadataEngine::jpegOrientation
 ): PreparedCopy {
     return when (format) {
         BatchFormat.JPEG -> {
@@ -45,6 +46,11 @@ internal fun prepareBatchCopy(
             val stripped = WebpChunkStripper.strip(input)
             check(WebpChunkStripper.scan(stripped.bytes).isEmpty())
             PreparedCopy(stripped.bytes, "Supported WebP metadata chunks checked. Trailing data is kept.")
+        }
+        BatchFormat.PDF, BatchFormat.MP4 -> {
+            val app = requireNotNull(context)
+            val result = if (format == BatchFormat.PDF) PdfMetadata.clean(app, input) else Mp4Metadata.clean(app, input)
+            PreparedCopy(result.bytes, result.note)
         }
         BatchFormat.MP3 -> {
             val audio = MetadataEngine.cleanMp3(input).bytes
@@ -65,6 +71,7 @@ internal fun prepareBatchCopy(
                 else -> "ppt/presentation.xml"
             }
             MetadataEngine.verifyOfficeCopy(bytes, part)
+            OfficeMetadataEditor.verifyClean(input, bytes, format.extension)
             PreparedCopy(bytes, "Selected Office properties checked. Dates, revisions and embedded content may remain.")
         }
     }

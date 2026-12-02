@@ -6,6 +6,7 @@ import kotlin.math.roundToInt
 internal enum class FileFamily {
     IMAGE,
     VIDEO,
+    AUDIO,
     PDF,
     OFFICE,
     OTHER,
@@ -21,6 +22,8 @@ internal enum class Output(val ext: String, val mime: String) {
     MP4("mp4", "video/mp4"),
     WEBM("webm", "video/webm"),
     MKV("mkv", "video/x-matroska"),
+    M4A("m4a", "audio/mp4"),
+    FLAC("flac", "audio/flac"),
     PDF("pdf", "application/pdf"),
     TXT("txt", "text/plain"),
     ORIGINAL("", ""),
@@ -48,6 +51,7 @@ internal data class TransformPlan(
     val metadataOnly: Boolean = false,
     val compressPdfPhotos: Boolean = false,
     val fitImageTarget: Boolean = false,
+    val audio: Output = Output.M4A,
 ) {
     fun format(family: FileFamily) =
         if (metadataOnly) Output.ORIGINAL
@@ -55,6 +59,7 @@ internal data class TransformPlan(
             when (family) {
                 FileFamily.IMAGE -> image
                 FileFamily.VIDEO -> video
+                FileFamily.AUDIO -> audio
                 FileFamily.PDF -> pdf
                 else -> Output.ORIGINAL
             }
@@ -97,6 +102,7 @@ internal fun family(name: String, mime: String): FileFamily {
                     "image/heic",
                     "image/heif",
                 ) -> FileFamily.IMAGE
+        ext in listOf("mp3", "m4a", "flac", "ogg", "oga") || mime in listOf("audio/mpeg", "audio/mp4", "audio/x-m4a", "audio/flac", "audio/x-flac", "audio/ogg") -> FileFamily.AUDIO
         ext in listOf("mp4", "mov", "m4v", "mkv", "webm") ||
             mime in listOf("video/mp4", "video/webm", "video/x-matroska", "video/quicktime") ->
             FileFamily.VIDEO

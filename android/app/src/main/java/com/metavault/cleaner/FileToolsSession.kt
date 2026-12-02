@@ -32,6 +32,8 @@ internal class FileToolsSession private constructor(private val context: Applica
             check(mkdirs() || isDirectory)
         }
     }
+    var converterOnly by mutableStateOf(false)
+        private set
     var visible by mutableStateOf(false)
     var busy by mutableStateOf(false)
         private set
@@ -89,7 +91,8 @@ internal class FileToolsSession private constructor(private val context: Applica
         }
     }
 
-    fun open(uri: Uri?) {
+    fun open(uri: Uri?, converter: Boolean = false) {
+        if (!busy && sources.isEmpty()) converterOnly = converter
         visible = true
         if (!busy && sources.isEmpty() && uri != null) select(listOf(uri))
     }

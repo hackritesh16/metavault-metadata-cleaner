@@ -145,34 +145,7 @@ internal fun transformVideo(
                         },
                         candidate.path,
                     )
-            val done = CountDownLatch(1)
-            val session =
-                FFmpegKit.executeWithArgumentsAsync(args.toTypedArray(), { done.countDown() })
-            try {
-                val estimate = (rate + audioRate) * clip.seconds / 8.0
-                while (!done.await(250, TimeUnit.MILLISECONDS)) {
-                    active()
-                    check(
-                        candidate.length() <= TRANSFORM_LIMIT && candidate.usableSpace > 24L.shl(20)
-                    ) {
-                        "Not enough space to complete this video."
-                    }
-                    progress((candidate.length() / estimate).toFloat().coerceIn(0f, 0.99f))
-                }
-            } finally {
-                if (done.count != 0L) {
-                    FFmpegKit.cancel(session.sessionId)
-                    // A cancel issued before native startup may be missed. Wait for the writer to
-                    // release the file.
-                    while (!done.await(200, TimeUnit.MILLISECONDS)) FFmpegKit.cancel(
-                        session.sessionId
-                    )
-                }
-            }
-            active()
-            require(ReturnCode.isSuccess(session.returnCode)) {
-                "Video encoding failed for this file or codec."
-            }
+            runMediaEncoder(args, candidate, (rate + audioRate) * clip.seconds / 8.0, active, progress)
             require(candidate.length() in 1..TRANSFORM_LIMIT)
             val check = probe(candidate)
             require(
@@ -204,5 +177,35 @@ internal fun transformVideo(
         return "$w × $h · first video and audio tracks"
     } finally {
         candidate.delete()
+    }
+}
+
+internal fun runMediaEncoder(args: List<String>, candidate: File, estimate: Double, active: () -> Unit, progress: (Float) -> Unit) {
+    val done = CountDownLatch(1)
+    val session =
+        FFmpegKit.executeWithArgumentsAsync(args.toTypedArray(), { done.countDown() })
+    try {
+        while (!done.await(250, TimeUnit.MILLISECONDS)) {
+            active()
+            check(
+                candidate.length() <= TRANSFORM_LIMIT && candidate.usableSpace > 24L.shl(20)
+            ) {
+                "Output exceeds the size limit or available storage."
+            }
+            progress((candidate.length() / estimate).toFloat().coerceIn(0f, 0.99f))
+        }
+    } finally {
+        if (done.count != 0L) {
+            FFmpegKit.cancel(session.sessionId)
+            // A cancel issued before native startup may be missed. Wait for the writer to
+            // release the file.
+            while (!done.await(200, TimeUnit.MILLISECONDS)) FFmpegKit.cancel(
+                session.sessionId
+            )
+        }
+    }
+    active()
+    require(ReturnCode.isSuccess(session.returnCode)) {
+        "Encoding failed for this file or codec."
     }
 }

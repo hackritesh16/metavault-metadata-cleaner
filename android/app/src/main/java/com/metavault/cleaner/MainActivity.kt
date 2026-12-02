@@ -822,15 +822,20 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                         onBrowse = { browseForMetadata = false; page = Page.BROWSE },
                                         onResumeFile = { enter(Page.VIEW) }
                                     )
-                                    Page.CLEANER -> {
-                                        PageHeading("Cleaner", "Choose a metadata action for your file.")
-                                        if (selectedUri == null) Text("No file selected", color = Muted) else Text(fileName)
-                                        listOf(Page.VIEW, Page.REMOVE, Page.EDIT).forEach { target ->
-                                            AuroraOutlinedButton(onClick = { enter(target) }) { Text(target.label) }
-                                        }
-                                        AuroraOutlinedButton(onClick = { batch.visible = true }) { Text("Batch clean files") }
-                                        AuroraOutlinedButton(onClick = { fileTools.open(selectedUri) }) { Text("Resize, compress or convert") }
-                                    }
+                                    Page.CLEANER -> CleanerDashboard(
+                                        name = selectedUri?.let { fileName }, mime = mime,
+                                        onAction = { group, action ->
+                                            val target = when (action) {
+                                                BrowserAction.Edit -> Page.EDIT
+                                                BrowserAction.Remove -> Page.REMOVE
+                                                else -> Page.VIEW
+                                            }
+                                            enter(target, pick = selectedUri == null || !group.includes(fileName, mime), types = group.types)
+                                        },
+                                        onConvert = { fileTools.open(selectedUri?.takeIf { family(fileName, mime) != FileFamily.OTHER }, converter = true) },
+                                        onBatch = { batch.visible = true }, queueTotal = batch.selected.size,
+                                        complete = batch.results.size, running = batch.running
+                                    )
                                     Page.VIEW, Page.EDIT, Page.REMOVE, Page.SAVE -> if (selectedUri != null) key(page, selectedUri) {
                                         val uri = selectedUri!!
                                         AuroraTextButton(enabled = !busy, onClick = {
@@ -864,7 +869,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                                     if (!hasLocationAccess) AuroraTextButton(onClick = { locationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) }) { Text("Allow location metadata") }
                                                     AdvancedMetadataEntry(uri, enabled = !busy, background = { AuroraBackground({ 0f }, customPhotoBitmap, previewThemes) })
                                                 }
-                                                AuroraGlassButton("Remove Metadata", Icons.Default.CleaningServices, { prepareMetadata(false) },
+                                                AuroraGlassButton("Remove Metadata", Icons.Default.CleaningServices, { enter(Page.REMOVE) },
                                                     enabled = supported && !busy && !inspecting && inspectError == null)
                                             }
                                             Page.REMOVE -> {

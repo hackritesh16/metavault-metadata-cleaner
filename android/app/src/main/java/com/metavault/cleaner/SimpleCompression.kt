@@ -362,7 +362,7 @@ private fun SimpleSourceCard(
         } else if (!photosOnly) {
             Text("Simple Mode is for photos", style = MaterialTheme.typography.titleMedium)
             Text(
-                "Your selection includes videos or documents. Choose photos, or switch to Advanced for other file types.",
+                "Your selection includes audio, video or documents. Choose photos, or switch to Advanced for other file types.",
                 color = Muted,
             )
             AuroraGlassButton("Switch to Advanced", Icons.Default.AspectRatio, onAdvanced)

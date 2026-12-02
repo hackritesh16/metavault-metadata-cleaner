@@ -24,7 +24,7 @@ internal val DeviceMedia.cleanableFormat get() = (size == null || size <= Metada
 internal val DeviceMedia.compressibleFormat: Boolean
     get() {
         val limit = when (family(name, mime)) {
-            FileFamily.IMAGE, FileFamily.VIDEO -> TRANSFORM_LIMIT
+            FileFamily.IMAGE, FileFamily.VIDEO, FileFamily.AUDIO -> TRANSFORM_LIMIT
             FileFamily.PDF, FileFamily.OFFICE -> MetadataEngine.MAX_BYTES
             FileFamily.OTHER -> return false
         }

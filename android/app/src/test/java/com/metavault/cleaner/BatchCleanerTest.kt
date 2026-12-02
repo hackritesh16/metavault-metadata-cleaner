@@ -80,7 +80,9 @@ class BatchCleanerTest {
     @Test fun formatSelectionHandlesGenericMimeMissingExtensionAndConflicts() {
         assertEquals(BatchFormat.JPEG, BatchFormat.resolve("PHOTO.JPEG", "application/octet-stream"))
         assertEquals(BatchFormat.DOCX, BatchFormat.resolve("report", BatchFormat.DOCX.mime))
-        assertNull(BatchFormat.resolve("x.pdf", "application/pdf"))
+        assertEquals(BatchFormat.PDF, BatchFormat.resolve("x.pdf", "application/pdf"))
+        assertEquals(BatchFormat.MP4, BatchFormat.resolve("x.mp4", "video/mp4"))
+        assertNull(BatchFormat.resolve("x.mov", "video/quicktime"))
         assertNull(BatchFormat.resolve("x.png", "image/jpeg"))
     }
 

@@ -26,7 +26,7 @@ class Mp4MetadataInstrumentedTest {
         val editedFields = Mp4Metadata.inspect(context, changed.bytes).associate { it.key to it.value }
         assertEquals("PublicTitle", editedFields["Title"])
         assertEquals("SharedArtist", editedFields["Artist"])
-        val cleaned = Mp4Metadata.clean(context, changed.bytes)
+        val cleaned = prepareBatchCopy(BatchFormat.MP4, changed.bytes, context)
         val cleanedFields = Mp4Metadata.inspect(context, cleaned.bytes).map { it.key }
         assertFalse("Title" in cleanedFields)
         assertFalse("Artist" in cleanedFields)

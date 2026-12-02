@@ -40,6 +40,7 @@ class PdfMetadataInstrumentedTest {
         assertTrue(fields.any { it.key == "Document XMP" })
 
         val cleaned = PdfMetadata.clean(context, before.toByteArray())
+        assertTrue(PdfMetadata.inspect(context, prepareBatchCopy(BatchFormat.PDF, before.toByteArray(), context).bytes).isEmpty())
         assertTrue(cleaned.removed >= 4)
         assertFalse(cleaned.bytes.isEmpty())
         PDDocument.load(cleaned.bytes).use { verified ->
