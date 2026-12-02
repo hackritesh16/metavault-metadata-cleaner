@@ -1,4 +1,5 @@
 name: Android APK Build
+# Rebuild requested after Metadata Inspector gradient refinement.
 
 on:
   push:
