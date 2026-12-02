@@ -7,6 +7,13 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -78,20 +85,19 @@ internal fun MetadataFileInfo(uri: Uri, name: String, mime: String) {
     }
     val preview = rememberPreview(uri, family(name, mime), mime)
     AuroraGlassCard {
-        Text(
-            text = name,
-            style = MaterialTheme.typography.titleMedium,
-            color = TextMain,
-            softWrap = true
-        )
-        Text("${mime.ifBlank { "Unknown type" }} · ${bytes?.let(::sizeText) ?: "Size unavailable"}", color = Muted)
-        preview?.bitmap?.let {
-            Image(
-                bitmap = it.asImageBitmap(),
-                contentDescription = "File preview",
-                modifier = Modifier.fillMaxWidth().heightIn(min = 220.dp, max = 340.dp),
-                contentScale = androidx.compose.ui.layout.ContentScale.Fit
-            )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(text = name, style = MaterialTheme.typography.titleMedium, color = TextMain, softWrap = true)
+                Text("${mime.ifBlank { "Unknown type" }} · ${bytes?.let(::sizeText) ?: "Size unavailable"}", color = Muted)
+            }
+            preview?.bitmap?.let {
+                Image(
+                    bitmap = it.asImageBitmap(),
+                    contentDescription = "File preview",
+                    modifier = Modifier.size(width = 72.dp, height = 92.dp).clip(RoundedCornerShape(10.dp)),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                )
+            }
         }
         preview?.text?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall) }
     }
@@ -260,42 +266,51 @@ private fun metadataExtensionOrType(name: String, mime: String): String =
     name.substringAfterLast('.', "").takeIf { it.isNotBlank() }?.uppercase(java.util.Locale.ROOT)
         ?: mime.ifBlank { "Unknown format" }
 
-/** Theme-reactive inspector title with a soft glowing gradient underline. */
-/** Hue-rotated opposite of a theme colour, kept bright enough to glow on the dark background. */
-internal fun oppositeOf(c: Color): Color {
-    val hsv = FloatArray(3)
-    android.graphics.Color.colorToHSV(c.toArgb(), hsv)
-    hsv[0] = (hsv[0] + 180f) % 360f
-    if (hsv[1] >= 0.08f) hsv[1] = hsv[1].coerceAtLeast(0.45f)
-    hsv[2] = hsv[2].coerceAtLeast(0.88f)
-    return Color(android.graphics.Color.HSVToColor(hsv))
-}
-
+/** Premium page heading: gradient icon tile, white lead word, theme-gradient last word, glowing swoosh. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun MetadataInspectorTitle(text: String = "Metadata Inspector") {
-    val assets = LocalContext.current.assets
-    val family = remember(assets) {
-        runCatching { FontFamily(android.graphics.Typeface.createFromAsset(assets, "fonts/Air Travelers Personal Use.otf")) }
-            .getOrNull() ?: DisplayFont
-    }
-    val start = oppositeOf(Accent)
-    val end = oppositeOf(AccentSoft)
-    Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(text,
-            style = TextStyle(
-                fontFamily = family, fontSize = 38.sp, lineHeight = 46.sp,
-                brush = Brush.horizontalGradient(listOf(start, end)),
-                shadow = Shadow(color = start.copy(alpha = 0.75f), offset = Offset(0f, 7f), blurRadius = 26f)),
-            maxLines = 1)
-        Canvas(Modifier.fillMaxWidth(0.7f).height(12.dp)) {
-            val from = Offset(0f, size.height / 2f)
-            val to = Offset(size.width, size.height / 2f)
-            drawLine(Brush.horizontalGradient(listOf(start.copy(alpha = 0.0f),
-                start.copy(alpha = 0.32f), end.copy(alpha = 0.0f))),
-                start = from, end = to, strokeWidth = size.height)
-            drawLine(Brush.horizontalGradient(listOf(start, end.copy(alpha = 0.0f))),
-                start = from, end = to, strokeWidth = 2.dp.toPx())
+internal fun MetadataInspectorTitle(text: String, icon: ImageVector) {
+    val from = AccentSoft
+    val to = Accent
+    val lead = text.substringBefore(' ')
+    val rest = text.substringAfter(' ', "")
+    val face = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold,
+        fontStyle = FontStyle.Italic, fontSize = 32.sp, lineHeight = 38.sp)
+    Column(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(52.dp).clip(RoundedCornerShape(16.dp))
+                .background(Brush.linearGradient(listOf(to, from)))
+                .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(16.dp)),
+                contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = Color.White, modifier = Modifier.size(26.dp))
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (rest.isEmpty()) "" else lead, style = face, color = TextMain)
+                Text(if (rest.isEmpty()) lead else rest,
+                    style = face.merge(TextStyle(
+                        brush = Brush.horizontalGradient(listOf(from, to)),
+                        shadow = Shadow(color = from.copy(alpha = 0.6f), offset = Offset(0f, 4f), blurRadius = 22f))))
+            }
+        }
+        Canvas(Modifier.fillMaxWidth().height(34.dp).padding(top = 6.dp)) {
+            val w = size.width
+            val h = size.height
+            val path = Path().apply {
+                moveTo(0f, h * 0.82f)
+                lineTo(w * 0.58f, h * 0.82f)
+                cubicTo(w * 0.8f, h * 0.82f, w * 0.9f, h * 0.5f, w * 0.96f, h * 0.14f)
+            }
+            val line = Brush.horizontalGradient(listOf(from, to, to.copy(alpha = 0.0f)), 0f, w)
+            drawPath(path, line, alpha = 0.28f, style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round))
+            drawPath(path, line, style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round))
+            val c = Offset(w * 0.96f, h * 0.14f)
+            val r = 7.dp.toPx()
+            val star = Path().apply {
+                moveTo(c.x, c.y - r); quadraticBezierTo(c.x, c.y, c.x + r, c.y)
+                quadraticBezierTo(c.x, c.y, c.x, c.y + r); quadraticBezierTo(c.x, c.y, c.x - r, c.y)
+                quadraticBezierTo(c.x, c.y, c.x, c.y - r); close()
+            }
+            drawPath(star, Color.White.copy(alpha = 0.95f))
         }
     }
 }

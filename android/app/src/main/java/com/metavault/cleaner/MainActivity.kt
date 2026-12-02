@@ -55,6 +55,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -857,8 +858,19 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                                 Page.EDIT -> editFrom
                                                 else -> originPage
                                             }
-                                        }) { Text("Back") }
-                                        MetadataInspectorTitle(if (page == Page.VIEW) "Metadata Inspector" else page.label)
+                                        }) {
+                                            Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Back")
+                                        }
+                                        MetadataInspectorTitle(
+                                            if (page == Page.VIEW) "Metadata Inspector" else page.label,
+                                            when (page) {
+                                                Page.VIEW -> Icons.Default.Search
+                                                Page.REMOVE -> Icons.Default.CleaningServices
+                                                Page.EDIT -> Icons.Default.Edit
+                                                else -> Icons.Default.Save
+                                            })
                                         if (page != Page.VIEW) MetadataFileInfo(uri, fileName, mime)
                                         if (metadataJob != null) {
                                             AuroraLoadingLabel("Preparing a copy…")
