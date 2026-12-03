@@ -342,11 +342,16 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     var requestedCategory by remember { mutableStateOf<Page?>(null) }
     var confirmOverwrite by remember { mutableStateOf(false) }
     val retryOverwrite = remember { mutableStateOf<(() -> Unit)?>(null) }
-    var fields by remember { mutableStateOf<List<MetaField>?>(null) }
-    var inspecting by remember { mutableStateOf(false) }
-    var inspectError by remember { mutableStateOf<String?>(null) }
+    // All metadata entry points share one inspection, keyed by the selected document.
+    // A page change alone must never clear an already-successful inspection.
+    var inspectionState by remember { mutableStateOf(MetadataInspectionState()) }
+    val selectedDocument = selectedUri?.let { MetadataDocumentRef(it.toString(), fileName, mime) }
+    val currentInspection = inspectionState.forFile(selectedDocument)
+    val fields = currentInspection.fields
+    val inspecting = currentInspection.loading
+    val inspectError = currentInspection.error
+    val editAvailable = currentInspection.canEdit
     val editValues = remember { mutableStateMapOf<String, String>() }
-    var editAvailable by remember { mutableStateOf(false) }
     val hasLocationAccess = remember(reloadTick, metadataReloadTick) {
         Build.VERSION.SDK_INT < 29 || context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
     }
@@ -436,44 +441,54 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         libraryLoading = false
     }
 
-    // Keep the last inspection when navigating to Advanced Save and back.
-    // Batch/history refreshes must not restart a potentially expensive metadata read.
-    LaunchedEffect(selectedUri, fileName, mime, hasLocationAccess, metadataReloadTick) {
-        val uri = selectedUri
-        inspecting = uri != null
-        fields = null
-        inspectError = null
-        editValues.clear()
-        editAvailable = false
-        if (uri != null) {
-            try {
-                // Do not let a slow metadata reader or edit-capability probe hold the UI
-                // in an infinite loading state. A new selection cancels this inspection.
-                val result = kotlinx.coroutines.withTimeout(20_000L) {
-                    withContext(Dispatchers.IO) {
-                        val source = originalUri(context, uri)
-                        MetadataEngine.inspect(context, source, fileName, mime)
-                    }
+    // A single scan owns the metadata used by View, Edit, Remove and Save.
+    // Switching pages does not restart it; switching files or explicit retry does.
+    LaunchedEffect(selectedDocument, hasLocationAccess, metadataReloadTick) {
+        val document = selectedDocument
+        if (document == null) {
+            inspectionState = MetadataInspectionState()
+            editValues.clear()
+            return@LaunchedEffect
+        }
+        val newFile = inspectionState.document != document
+        inspectionState = inspectionState.begin(document)
+        if (newFile) editValues.clear()
+
+        try {
+            val result = kotlinx.coroutines.withTimeout(20_000L) {
+                withContext(Dispatchers.IO) {
+                    MetadataEngine.inspect(context, originalUri(context, Uri.parse(document.uri)),
+                        document.name, document.mime)
                 }
-                fields = result
-                val supported = MetadataEngine.EDITABLE_IMAGE_TAGS.keys +
-                    MetadataEngine.editableFields(MetadataEngine.kindOf(fileName, mime))
-                result.forEach { f -> if (f.key in supported) editValues[f.key] = f.value }
-                // Capability detection must not block metadata display.
-                editAvailable = kotlinx.coroutines.withTimeoutOrNull(5_000L) {
+            }
+            // Image edit capability is immediate; format-dependent probes are bounded.
+            // The metadata remains available for inspection even if editing is unsupported.
+            val editable = if (MetadataEngine.kindOf(document.name, document.mime) == MetadataEngine.Kind.IMAGE) {
+                true
+            } else {
+                kotlinx.coroutines.withTimeoutOrNull(5_000L) {
                     withContext(Dispatchers.IO) {
-                        MetadataEngine.canEdit(context, originalUri(context, uri), fileName, mime)
+                        MetadataEngine.canEdit(context, originalUri(context, Uri.parse(document.uri)),
+                            document.name, document.mime)
                     }
                 } ?: false
-            } catch (cancelled: kotlinx.coroutines.TimeoutCancellationException) {
-                inspectError = "Metadata reading timed out. Try another file or reopen this file."
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                inspectError = "Could not read metadata: ${error.message ?: "Unknown error"}"
-            } finally {
-                inspecting = false
             }
+            inspectionState = inspectionState.complete(document, result, editable)
+            // Obsolete scans must never update the editor fields of a newer file.
+            if (inspectionState.document == document) {
+                val editableKeys = MetadataEngine.EDITABLE_IMAGE_TAGS.keys +
+                    MetadataEngine.editableFields(MetadataEngine.kindOf(document.name, document.mime))
+                editValues.clear()
+                result.forEach { field ->
+                    if (field.key in editableKeys) editValues[field.key] = field.value
+                }
+            }
+        } catch (cancelled: kotlinx.coroutines.TimeoutCancellationException) {
+            inspectionState = inspectionState.fail(document, "Metadata reading timed out. Try another file or retry the scan.")
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            inspectionState = inspectionState.fail(document, "Could not read metadata: ${error.message ?: "Unknown error"}")
         }
     }
 
@@ -507,6 +522,8 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
             }.onFailure {
                 runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             }
+            // Re-picking the same URI must still re-read it if its contents changed.
+            if (selectedUri == uri) metadataReloadTick++
             selectedUri = uri
             fileName = "No file selected"
             runCatching {
@@ -533,13 +550,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         if (busy) return
         quickFlow = false
         if (destination == Page.REMOVE) removeFrom = page
-        if (destination == Page.EDIT) {
-            editFrom = page
-            // Entering the editor from an existing inspector must revalidate that
-            // file's metadata, just like a newly chosen file does. Avoid carrying
-            // an incomplete inspection into an otherwise empty Edit screen.
-            if (page == Page.VIEW) metadataReloadTick++
-        }
+        if (destination == Page.EDIT) editFrom = page
         if (page !in listOf(Page.VIEW, Page.EDIT, Page.REMOVE, Page.SAVE)) originPage = page
         pendingPage = destination
         readyBytes = null
@@ -572,6 +583,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         if (destination == Page.REMOVE) removeFrom = page
         if (destination == Page.EDIT) editFrom = page
         quickFlow = false
+        if (selectedUri == item.uri && fileName == item.name && mime == item.mime) metadataReloadTick++
         selectedUri = item.uri
         fileName = item.name
         mime = item.mime
@@ -910,13 +922,24 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                         name = selectedUri?.let { fileName }, mime = mime,
                                         group = cleanerGroup, onGroup = { cleanerGroup = it },
                                         onAction = { group, action ->
-                                            val target = when (action) {
-                                                BrowserAction.Edit -> Page.EDIT
-                                                BrowserAction.Remove -> Page.REMOVE
-                                                else -> Page.VIEW
+                                            if (action == BrowserAction.Edit) {
+                                                // Match Home Edit: choose a file explicitly in the in-app
+                                                // browser rather than editing an unrelated previous file.
+                                                if (!busy) {
+                                                    browseForMetadata = true
+                                                    pendingPage = Page.EDIT
+                                                    editFrom = Page.CLEANER
+                                                    originPage = Page.CLEANER
+                                                    quickFlow = false
+                                                    page = Page.BROWSE
+                                                }
+                                            } else {
+                                                val target = if (action == BrowserAction.Remove) Page.REMOVE else Page.VIEW
+                                                val supported = action == BrowserAction.View ||
+                                                    BatchFormat.resolve(fileName, mime) != null
+                                                enter(target, pick = !supported || !group.includes(fileName, mime),
+                                                    types = group.typesFor(action))
                                             }
-                                            val supported = action == BrowserAction.View || BatchFormat.resolve(fileName, mime) != null
-                                            enter(target, pick = !supported || !group.includes(fileName, mime), types = group.typesFor(action))
                                         },
                                         onConvert = { fileTools.open(selectedUri?.takeIf { family(fileName, mime) != FileFamily.OTHER }, converter = true) },
                                         onBatch = { batch.visible = true }, queueTotal = batch.selected.size,
