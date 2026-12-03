@@ -46,7 +46,7 @@ private fun keepBrowserAccess(context: Context, uri: Uri) {
 @Composable
 internal fun AdvancedBrowser(
     library: List<DeviceMedia>, loading: Boolean, revision: Int, pickingFor: String?,
-    accessNeeded: List<String>, onAccess: (String) -> Unit, onRefresh: () -> Unit,
+    editGroup: CleanerGroup?, accessNeeded: List<String>, onAccess: (String) -> Unit, onRefresh: () -> Unit,
     onPick: () -> Unit, onFile: (DeviceMedia, BrowserAction?) -> Unit
 ) {
     val context = LocalContext.current
@@ -150,11 +150,15 @@ internal fun AdvancedBrowser(
         }
     }
     val files by key(source, current) {
-        produceState(emptyList<DeviceMedia>(), sorted, query, filter) {
+        produceState(emptyList<DeviceMedia>(), sorted, query, filter, editGroup) {
             val input = sorted
             val text = query
             val category = filter
-            value = withContext(Dispatchers.Default) { filterBrowserFiles(input, text, category) }
+            value = withContext(Dispatchers.Default) {
+                val scoped = if (editGroup == null) input else input.filter { it.isFolder ||
+                    (it.cleanableFormat && editGroup.acceptsEdit(it.name, it.mime)) }
+                filterBrowserFiles(scoped, text, category)
+            }
         }
     }
     val fileCount = remember(files) { files.count { !it.isFolder } }
@@ -173,7 +177,7 @@ internal fun AdvancedBrowser(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("File Browser", style = MaterialTheme.typography.headlineSmall, color = TextMain)
-                        Text(pickingFor?.let { "Choose a file for $it" } ?: "Tap a file to inspect metadata", color = Muted, style = MaterialTheme.typography.bodySmall)
+                        Text(editGroup?.label ?: pickingFor?.let { "Choose a file for $it" } ?: "Tap a file to inspect metadata", color = Muted, style = MaterialTheme.typography.bodySmall)
                     }
                     Box {
                         IconButton(onClick = { ordering = true }) { Icon(Icons.Default.Sort, "Sort files", tint = TextMain) }
@@ -202,7 +206,7 @@ internal fun AdvancedBrowser(
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BrowserSource.entries.forEach { next ->
+                    BrowserSource.entries.filterNot { editGroup == CleanerGroup.Visual && it == BrowserSource.Docs }.forEach { next ->
                         FilterChip(modifier = Modifier.weight(1f).heightIn(min = 42.dp), selected = source == next, onClick = {
                             if (next == BrowserSource.Folder && (path.isEmpty() || source == next)) treePicker.launch(null)
                             else changeSource(next)
@@ -214,7 +218,7 @@ internal fun AdvancedBrowser(
                             colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Clean.copy(alpha = 0.18f), selectedLabelColor = Clean, containerColor = Surface2.copy(alpha = 0.3f), labelColor = TextMain))
                     }
                 }
-                if (source == BrowserSource.Docs) AuroraTextButton(onClick = { docPicker.launch(arrayOf("application/*", "text/*")) }) { Text("Choose document") }
+                if (source == BrowserSource.Docs) AuroraTextButton(onClick = { docPicker.launch(editGroup?.typesFor(BrowserAction.Edit) ?: arrayOf("application/*", "text/*")) }) { Text("Choose document") }
                 if (source == BrowserSource.Folder) Row(verticalAlignment = Alignment.CenterVertically) {
                     if (path.size > 1) IconButton(onClick = { up() }) { Icon(Icons.Default.ArrowUpward, "Parent folder") }
                     Text(names.joinToString(" / "), color = TextMain, style = MaterialTheme.typography.labelLarge)
@@ -226,7 +230,7 @@ internal fun AdvancedBrowser(
                     colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Clean, unfocusedBorderColor = Muted.copy(alpha = 0.5f)))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     browserFilters.forEach { (label, code) ->
-                        FilterChip(selected = code == filter, onClick = { filter = code }, label = { Text(label, maxLines = 1) },
+                        if (editGroup == null || code.isEmpty() || (code in setOf("Photo", "Video")) == (editGroup == CleanerGroup.Visual)) FilterChip(selected = code == filter, onClick = { filter = code }, label = { Text(label, maxLines = 1) },
                             colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Clean.copy(alpha = 0.2f), selectedLabelColor = Clean, containerColor = Surface2.copy(alpha = 0.3f), labelColor = TextMain))
                     }
                 }
@@ -242,7 +246,7 @@ internal fun AdvancedBrowser(
             }
         }
         items(files, key = { it.uri.toString() }, contentType = { if (it.isFolder) "directory" else "file" }) { file ->
-            BrowserCard(file, grid, onTap = {
+            BrowserCard(file, grid, showActions = editGroup == null, onTap = {
                 if (file.isFolder) {
                     if (file.uri.toString() !in path) {
                         path = ArrayList(path + file.uri.toString())
@@ -256,7 +260,7 @@ internal fun AdvancedBrowser(
 }
 
 @Composable
-private fun BrowserCard(file: DeviceMedia, grid: Boolean, onTap: () -> Unit, onAction: (BrowserAction) -> Unit) {
+private fun BrowserCard(file: DeviceMedia, grid: Boolean, showActions: Boolean, onTap: () -> Unit, onAction: (BrowserAction) -> Unit) {
     val context = LocalContext.current
     var menu by remember(file.uri) { mutableStateOf(false) }
     var editable by remember(file) { mutableStateOf<Boolean?>(null) }
@@ -301,7 +305,7 @@ private fun BrowserCard(file: DeviceMedia, grid: Boolean, onTap: () -> Unit, onA
         }
     }
     val actions: @Composable () -> Unit = {
-        if (!folder) Box {
+        if (!folder && showActions) Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Actions for ${file.name}", tint = AccentSoft) }
             DropdownMenu(menu, { menu = false }) {
                 BrowserAction.entries.filter { when (it) {

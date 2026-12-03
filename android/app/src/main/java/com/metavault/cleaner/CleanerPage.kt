@@ -6,6 +6,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
@@ -21,49 +22,103 @@ internal enum class CleanerGroup(val label: String, val types: Array<String>) {
         }
     }
 
+    fun acceptsEdit(name: String, mime: String) = includes(name, mime) && BatchFormat.resolve(name, mime) != null
+
     fun includes(name: String, mime: String): Boolean = when (this) {
         Visual -> mime.startsWith("image/") || mime.startsWith("video/") || family(name, mime) in setOf(FileFamily.IMAGE, FileFamily.VIDEO)
         Documents -> mime.startsWith("audio/") || family(name, mime) in setOf(FileFamily.AUDIO, FileFamily.PDF, FileFamily.OFFICE)
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CleanerDashboard(
     name: String?, mime: String, group: CleanerGroup, onGroup: (CleanerGroup) -> Unit,
-    onAction: (CleanerGroup, BrowserAction) -> Unit,
-    onConvert: () -> Unit, onBatch: () -> Unit, queueTotal: Int, complete: Int, running: Boolean
+    bytes: Long?, canClean: Boolean, canEdit: Boolean, checking: Boolean, issue: String?,
+    onChoose: () -> Unit, onAction: (CleanerGroup, BrowserAction) -> Unit,
+    onConvert: () -> Unit, onBatch: () -> Unit, queueTotal: Int, results: List<BatchResult>,
+    running: Boolean, finished: Boolean
 ) {
     var formats by rememberSaveable { mutableStateOf(false) }
+    val current = name?.takeIf { group.includes(it, mime) }
     Text("Cleaner", style = MaterialTheme.typography.headlineMedium, color = TextMain)
     AuroraGlassCard {
-        Text("Metadata Cleaner & Editor", style = MaterialTheme.typography.titleLarge, color = TextMain)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            AuroraIconContainer(Icons.Default.CleaningServices)
+            Text("Metadata Cleaner & Editor", style = MaterialTheme.typography.titleLarge, color = TextMain)
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CleanerGroup.entries.forEach { choice ->
-                FilterChip(selected = group == choice, onClick = { onGroup(choice) }, label = { Text(choice.label) })
+                FilterChip(selected = group == choice, onClick = { onGroup(choice) },
+                    leadingIcon = if (group == choice) ({ Icon(Icons.Default.Check, null, Modifier.size(18.dp)) }) else null,
+                    label = { Text(choice.label) })
             }
         }
-        val current = name?.takeIf { group.includes(it, mime) }
-        Text(current ?: "Choose a file when you open a tool.", color = Muted)
-        AuroraGlassButton("View Metadata", Icons.Default.Search, { onAction(group, BrowserAction.View) })
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AuroraOutlinedButton(onClick = { onAction(group, BrowserAction.Edit) }, modifier = Modifier.weight(1f)) { Text("Edit Metadata") }
-            AuroraOutlinedButton(onClick = { onAction(group, BrowserAction.Remove) }, modifier = Modifier.weight(1f)) { Text("Remove Metadata") }
+        HorizontalDivider()
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(if (current == null) "Choose a file" else "Selected file", style = MaterialTheme.typography.labelMedium, color = Muted)
+                if (current != null) {
+                    Text(current, style = MaterialTheme.typography.titleMedium)
+                    Text(listOfNotNull(mime, bytes?.let(::sizeText)).joinToString(" · "), color = Muted, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            AuroraTextButton(onClick = onChoose) { Text(if (current == null) "Browse files" else "Change file") }
         }
-        Text("Cleaning keeps encoded pixels and supported media streams. Review the prepared copy before saving.", style = MaterialTheme.typography.bodySmall, color = Muted)
+        if (current != null) {
+            Text(when {
+                exceedsMetadataLimit(bytes) -> "This file exceeds the 64 MB metadata limit."
+                issue != null -> issue
+                !canClean -> "Metadata editing and removal are unavailable for this format."
+                checking -> "Checking editable fields…"
+                !canEdit -> "Editing is unavailable for this file."
+                else -> "View, edit or remove metadata from this file."
+            }, color = Muted, style = MaterialTheme.typography.bodySmall)
+        }
+        AuroraGlassButton("View Metadata", Icons.Default.Search, { onAction(group, BrowserAction.View) })
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AuroraOutlinedButton(enabled = current == null || canEdit, onClick = { onAction(group, BrowserAction.Edit) }) {
+                Icon(Icons.Default.Edit, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Edit Metadata")
+            }
+            AuroraOutlinedButton(enabled = current == null || canClean, onClick = { onAction(group, BrowserAction.Remove) }) {
+                Text("Remove Metadata")
+            }
+        }
+    }
+    AuroraGlassCard(onClick = onConvert) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            AuroraIconContainer(Icons.Default.AspectRatio)
+            Column(Modifier.weight(1f)) {
+                Text("Compression & Format Converter", style = MaterialTheme.typography.titleMedium)
+                Text("Open converter", color = AccentSoft, style = MaterialTheme.typography.labelLarge)
+            }
+            Icon(Icons.Default.ChevronRight, null, tint = Muted)
+        }
     }
     AuroraGlassCard {
-        Text("Compression & Format Converter", style = MaterialTheme.typography.titleMedium)
-        Text("Resize images and video, adjust quality or export audio as M4A or FLAC.", color = Muted)
-        AuroraGlassButton("Open converter", Icons.Default.AspectRatio, onConvert)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            AuroraIconContainer(Icons.Default.Collections)
+            Text("Batch Processing Queue", style = MaterialTheme.typography.titleMedium)
+        }
+        if (queueTotal == 0) Text("Clean multiple files and verify each saved copy.", color = Muted)
+        else {
+            val counts = results.groupingBy { it.status }.eachCount()
+            if (running) AuroraProgress(results.size, queueTotal)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("${counts[BatchStatus.SAVED] ?: 0} saved", color = Clean)
+                Text("${counts[BatchStatus.SKIPPED] ?: 0} skipped", color = Muted)
+                Text("${counts[BatchStatus.FAILED] ?: 0} failed", color = if (BatchStatus.FAILED in counts) Warn else Muted)
+                val remaining = queueTotal - results.size
+                if (remaining > 0) Text("$remaining " + if (finished) "unprocessed" else "remaining", color = TextMain)
+            }
+        }
+        AuroraOutlinedButton(onClick = onBatch) { Text(if (queueTotal == 0) "Choose batch files" else "Open queue") }
     }
     AuroraGlassCard {
-        Text("Batch Processing Queue", style = MaterialTheme.typography.titleMedium)
-        Text(if (queueTotal == 0) "Select multiple files, review output names and save verified copies."
-            else "$complete of $queueTotal processed" + if (running) " · Running" else "", color = Muted)
-        AuroraGlassButton(if (queueTotal == 0) "Choose batch files" else "Open queue", Icons.Default.Collections, onBatch)
-    }
-    AuroraGlassCard {
-        AuroraTextButton(onClick = { formats = !formats }) { Text(if (formats) "Hide format capabilities" else "Show format capabilities") }
+        AuroraTextButton(onClick = { formats = !formats }) {
+            Icon(if (formats) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
+            Text(if (formats) "Hide format capabilities" else "Show format capabilities")
+        }
         if (formats) {
             Text("Clean · Edit · Compress", style = MaterialTheme.typography.titleMedium)
             val rows = listOf(

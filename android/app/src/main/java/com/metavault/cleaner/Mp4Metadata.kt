@@ -88,13 +88,20 @@ internal object Mp4Metadata {
         runCatching { withInput(context, bytes) { probe(it, requireCopyable = true) }; true }.getOrDefault(false)
 
     fun inspect(context: Context, bytes: ByteArray): List<MetaField> =
+        withInput(context, bytes, ::readTags)
+
+    /** Reuse the seekable scratch file for platform fields when the source is a SAF pipe. */
+    internal fun inspectStream(context: Context, bytes: ByteArray, platformFields: (File) -> List<MetaField>): List<MetaField> =
         withInput(context, bytes) { input ->
-            val tags = probe(input).tags
-            tags.filterKeys { it !in structural }.map { (key, value) ->
-                val label = editable.entries.firstOrNull { it.value == key }?.key
-                    ?: key.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
-                MetaField(label, value)
-            }
+            val container = runCatching { readTags(input) }.getOrDefault(emptyList())
+            container + platformFields(input).filterNot { field -> container.any { it.key == field.key } }
+        }
+
+    private fun readTags(input: File): List<MetaField> =
+        probe(input).tags.filterKeys { it !in structural }.map { (key, value) ->
+            val label = editable.entries.firstOrNull { it.value == key }?.key
+                ?: key.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
+            MetaField(label, value)
         }
 
     private fun verifyTracks(before: Probe, after: Probe) {

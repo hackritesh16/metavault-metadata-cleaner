@@ -1,6 +1,9 @@
 package com.metavault.cleaner
 
-import android.util.Base64
+import android.net.Uri
+import android.content.ContentResolver
+import android.content.ContextWrapper
+import android.content.pm.ProviderInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -12,11 +15,29 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class Mp4MetadataInstrumentedTest {
     // One-second 16x16 MPEG4 sample with original title/artist tags; no private user media.
-    private val fixture = "AAAAHGZ0eXBpc29tAAACAGlzb21pc28ybXA0MQAAAAhmcmVlAAAAHG1kYXQAAAGzABAHAAABthYJGFBtgsgeDwAAA4dtb292AAAAbG12aGQAAAAAAAAAAAAAAAAAAAPoAAAD6AABAAABAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAACa3RyYWsAAABcdGtoZAAAAAMAAAAAAAAAAAAAAAEAAAAAAAAD6AAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAEAAAABAAAAAAACRlZHRzAAAAHGVsc3QAAAAAAAAAAQAAA+gAAAAAAAEAAAAAAeNtZGlhAAAAIG1kaGQAAAAAAAAAAAAAAAAAAEAAAABAAFXEAAAAAAAtaGRscgAAAAAAAAAAdmlkZQAAAAAAAAAAAAAAAFZpZGVvSGFuZGxlcgAAAAGObWluZgAAABR2bWhkAAAAAQAAAAAAAAAAAAAAJGRpbmYAAAAcZHJlZgAAAAAAAAABAAAADHVybCAAAAABAAABTnN0YmwAAADqc3RzZAAAAAAAAAABAAAA2m1wNHYAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAEAAQAEgAAABIAAAAAAAAAAETTGF2YzYxLjE5LjEwMSBtcGVnNAAAAAAAAAAAAAAAAAAY//8AAABgZXNkcwAAAAADgICATwABAASAgIBBIBEAAAAAAw1AAAAAoAWAgIAvAAABsAEAAAG1iRMAAAEAAAABIADEjYgADQCEAhRjAAABskxhdmM2MS4xOS4xMDEGgICAAQIAAAAQcGFzcAAAAAEAAAABAAAAFGJ0cnQAAAAAAAMNQAAAAKAAAAAYc3R0cwAAAAAAAAABAAAAAQAAQAAAAAAcc3RzYwAAAAAAAAABAAAAAQAAAAEAAAABAAAAFHN0c3oAAAAAAAAAFAAAAAEAAAAUc3RjbwAAAAAAAAABAAAALAAAAKh1ZHRhAAAAoG1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAG1kaXJhcHBsAAAAAAAAAAAAAAAAc2lsc3QAAAAjqW5hbQAAABtkYXRhAAAAAQAAAABQcml2YXRlVGVzdAAAACSpQVJUAAAAHGRhdGEAAAABAAAAAEhpZGRlbkFydGlzdAAAACSpdG9vAAAAHGRhdGEAAAABAAAAAExhdmY2MS43LjEwMw=="
+
+
+    @Test fun unknownLengthMp4CanBeInspectedEditedAndCleanedWithinTheByteLimit() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val provider = UnknownSizeFixtureProvider().apply {
+            attachInfo(instrumentation.context, ProviderInfo().apply { authority = "com.metavault.cleaner.test.pipe" })
+        }
+        val resolver = ContentResolver.wrap(provider)
+        val context = object : ContextWrapper(instrumentation.targetContext) {
+            override fun getContentResolver(): ContentResolver = resolver
+        }
+        val source = Uri.parse("content://com.metavault.cleaner.test.pipe/sample.mp4")
+        assertEquals(null, MetadataEngine.reportedSize(context, source))
+        assertTrue(MetadataEngine.canEdit(context, source, "sample.mp4", "video/mp4"))
+        val fields = MetadataEngine.inspect(context, source, "sample.mp4", "video/mp4")
+        assertTrue(fields.any { it.key == "Title" && it.value == "PrivateTest" })
+        val clean = requireNotNull(MetadataEngine.clean(context, source, "sample.mp4", "video/mp4"))
+        assertFalse(Mp4Metadata.inspect(context, clean.bytes).any { it.key == "Title" })
+    }
 
     @Test fun videoContainerTags_canEditAndCleanWithoutChangingTracks() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val original = Base64.decode(fixture, Base64.DEFAULT)
+        val original = InstrumentationRegistry.getInstrumentation().context.assets.open("cleaner-sample.mp4").use { it.readBytes() }
         assertEquals(MetadataEngine.Kind.MP4, MetadataEngine.kindOf("sample.mp4", "video/mp4"))
         assertTrue(Mp4Metadata.canEdit(context, original))
         val fields = Mp4Metadata.inspect(context, original).associate { it.key to it.value }

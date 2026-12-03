@@ -94,6 +94,8 @@ internal class BatchCleanerModel(application: Application) : AndroidViewModel(ap
         selected.filter { it.format != null }.forEach { stems[it.uri] = cleanStem(stems.getValue(it.uri)) }
     }
 
+    val hasSupportedFiles: Boolean get() = selected.any { it.format != null }
+
     fun remaining() = selected.filterIndexed { index, item ->
         item.format != null && results.getOrNull(index)?.status != BatchStatus.SAVED
     }
@@ -110,7 +112,7 @@ internal class BatchCleanerModel(application: Application) : AndroidViewModel(ap
     fun stop() { stopRequested = true }
 
     fun start(tree: Uri?) {
-        if (running || loading || finished || selected.isEmpty()) return
+        if (running || loading || finished || !hasSupportedFiles) return
         if (tree == null && !originals) return
         running = true
         val sources = SelectedSources(getApplication(), selected.map { it.uri })
@@ -234,6 +236,7 @@ internal fun BatchCleanerDialog(model: BatchCleanerModel) {
                         model.running -> "Processing file ${minOf(done + 1, total)} of $total"
                         model.finished -> "$saved saved · ${model.results.count { it.status == BatchStatus.SKIPPED }} skipped · " +
                             "${model.results.count { it.status == BatchStatus.FAILED }} failed · ${total - done} unprocessed"
+                        total > 0 && !model.hasSupportedFiles -> "None of these files support batch metadata cleaning. Change the selection to continue."
                         total > 0 -> "$total selected. Review names and choose how to save."
                         else -> "Choose images, MP4, MP3, PDF or Office files. Each output is reopened and verified."
                     }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -295,9 +298,9 @@ internal fun BatchCleanerDialog(model: BatchCleanerModel) {
                 model.finished || total == 0 -> AuroraTextButton(onClick = { files.launch(arrayOf("*/*")) }) {
                     Text(if (model.finished) "Choose another batch" else "Choose files")
                 }
-                model.originals -> AuroraTextButton(enabled = model.selected.any { it.format != null },
+                model.originals -> AuroraTextButton(enabled = model.hasSupportedFiles,
                     onClick = { confirmOriginals = true }) { Text("Review originals") }
-                else -> AuroraTextButton(enabled = model.selected.filter { it.format != null }.all { validStem(model.stems[it.uri].orEmpty()) },
+                else -> AuroraTextButton(enabled = model.hasSupportedFiles && model.selected.filter { it.format != null }.all { validStem(model.stems[it.uri].orEmpty()) },
                     onClick = { folder.launch(null) }) { Text("Choose output folder") }
             }
         },
