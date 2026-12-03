@@ -524,11 +524,19 @@ object MetadataEngine {
                 // Large or unusual MP4s remain viewable via Android even if our safe
                 // metadata writer cannot read/remux them within its strict limits.
                 val size = reportedSize(context, uri)
-                val container = if (exceedsMetadataLimit(size)) emptyList() else runCatching {
-                    Mp4Metadata.inspect(context, load(context, uri))
-                }.getOrDefault(emptyList())
-                val platform = runCatching { inspectMedia(context, uri) }.getOrDefault(emptyList())
-                container + platform.filterNot { p -> container.any { it.key == p.key } }
+                // Android's retriever expects a seekable descriptor. For unknown-length
+                // providers use the bounded local MP4 already opened for container inspection.
+                if (size == null) {
+                    Mp4Metadata.inspectStream(context, load(context, uri)) { local ->
+                        runCatching { inspectMedia(context, Uri.fromFile(local)) }.getOrDefault(emptyList())
+                    }
+                } else {
+                    val container = if (exceedsMetadataLimit(size)) emptyList() else runCatching {
+                        Mp4Metadata.inspect(context, load(context, uri))
+                    }.getOrDefault(emptyList())
+                    val platform = runCatching { inspectMedia(context, uri) }.getOrDefault(emptyList())
+                    container + platform.filterNot { p -> container.any { it.key == p.key } }
+                }
             }
             Kind.OTHER_MEDIA -> inspectMedia(context, uri)
             Kind.UNSUPPORTED -> emptyList()

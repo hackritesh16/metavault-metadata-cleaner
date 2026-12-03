@@ -1,6 +1,9 @@
 package com.metavault.cleaner
 
 import android.net.Uri
+import android.content.ContentResolver
+import android.content.ContextWrapper
+import android.content.pm.ProviderInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -15,7 +18,14 @@ class Mp4MetadataInstrumentedTest {
 
 
     @Test fun unknownLengthMp4CanBeInspectedEditedAndCleanedWithinTheByteLimit() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val provider = UnknownSizeFixtureProvider().apply {
+            attachInfo(instrumentation.context, ProviderInfo().apply { authority = "com.metavault.cleaner.test.pipe" })
+        }
+        val resolver = ContentResolver.wrap(provider)
+        val context = object : ContextWrapper(instrumentation.targetContext) {
+            override fun getContentResolver(): ContentResolver = resolver
+        }
         val source = Uri.parse("content://com.metavault.cleaner.test.pipe/sample.mp4")
         assertEquals(null, MetadataEngine.reportedSize(context, source))
         assertTrue(MetadataEngine.canEdit(context, source, "sample.mp4", "video/mp4"))
