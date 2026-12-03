@@ -94,8 +94,9 @@ internal fun MetadataFileInfo(uri: Uri, name: String, mime: String) {
                 Image(
                     bitmap = it.asImageBitmap(),
                     contentDescription = "File preview",
-                    modifier = Modifier.size(width = 72.dp, height = 92.dp).clip(RoundedCornerShape(10.dp)),
-                    contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                    modifier = Modifier.size(width = 132.dp, height = 176.dp).clip(RoundedCornerShape(12.dp))
+                        .background(Color.Black.copy(alpha = 0.25f)),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit
                 )
             }
         }
