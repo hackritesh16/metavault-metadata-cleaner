@@ -313,6 +313,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     // Quick Clean: pick any file and go straight to the Copy ready screen. Back from it returns to Home.
     var quickFlow by remember { mutableStateOf(false) }
     var preparedFrom by remember { mutableStateOf(Page.REMOVE) }
+    var saveTitle by remember { mutableStateOf("Metadata Removed") }
     var pendingPage by rememberSaveable { mutableStateOf(Page.VIEW) }
     var browseForMetadata by rememberSaveable { mutableStateOf(false) }
     var expectedEdits by remember { mutableStateOf(emptyMap<String, String>()) }
@@ -704,6 +705,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                 outBase = fileName.substringBeforeLast('.', fileName) + if (edit) "-edited" else "-clean"
                 outExt = sourceFormat
                 lastAction = if (edit) "Edited copy saved" else "Clean copy saved"
+                saveTitle = if (edit) "Metadata Edited" else "Metadata Removed"
                 status = result.note
                 preparedFrom = if (quickFlow) Page.HOME else page
                 page = Page.SAVE
@@ -916,13 +918,18 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                             Text("Back")
                                         }
                                         MetadataInspectorTitle(
-                                            if (page == Page.VIEW) "Metadata Inspector" else page.label,
+                                            when (page) {
+                                                Page.VIEW -> "Metadata Inspector"
+                                                Page.SAVE -> saveTitle
+                                                else -> page.label
+                                            },
                                             when (page) {
                                                 Page.VIEW -> Icons.Default.Search
                                                 Page.REMOVE -> Icons.Default.CleaningServices
                                                 Page.EDIT -> Icons.Default.Edit
-                                                else -> Icons.Default.Save
-                                            })
+                                                else -> if (saveTitle == "Metadata Edited") Icons.Default.Edit else Icons.Default.CleaningServices
+                                            },
+                                            done = page == Page.SAVE)
                                         if (page != Page.VIEW) MetadataFileInfo(uri, fileName, mime)
                                         if (metadataJob != null) {
                                             AuroraLoadingLabel("Preparing a copy…")

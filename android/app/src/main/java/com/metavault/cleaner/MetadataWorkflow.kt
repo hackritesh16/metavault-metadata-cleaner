@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Path
@@ -26,6 +27,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -185,7 +187,7 @@ internal fun MetadataRemovalSummary(kind: MetadataEngine.Kind, fields: List<Meta
         } else {
             Text("No metadata fields were detected in this file.", color = Muted)
         }
-        Text("Cleaning removes only metadata supported by this format. Review the prepared copy in Advanced Save.", color = Muted)
+        Text("Cleaning removes only metadata supported by this format. Review the prepared copy on the save screen.", color = Muted)
     }
 }
 @Composable
@@ -270,7 +272,7 @@ private fun metadataExtensionOrType(name: String, mime: String): String =
 /** Premium page heading: gradient icon tile, white lead word, theme-gradient last word, glowing swoosh. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun MetadataInspectorTitle(text: String, icon: ImageVector) {
+internal fun MetadataInspectorTitle(text: String, icon: ImageVector, done: Boolean = false) {
     val from = AccentSoft
     val to = Accent
     val lead = text.substringBefore(' ')
@@ -279,11 +281,18 @@ internal fun MetadataInspectorTitle(text: String, icon: ImageVector) {
         fontStyle = FontStyle.Italic, fontSize = 32.sp, lineHeight = 38.sp)
     Column(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(52.dp).clip(RoundedCornerShape(16.dp))
-                .background(Brush.linearGradient(listOf(to, from)))
-                .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(16.dp)),
-                contentAlignment = Alignment.Center) {
-                Icon(icon, null, tint = Color.White, modifier = Modifier.size(26.dp))
+            Box(Modifier.size(52.dp)) {
+                Box(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp))
+                    .background(Brush.linearGradient(listOf(to, from)))
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(16.dp)),
+                    contentAlignment = Alignment.Center) {
+                    Icon(icon, null, tint = Color.White, modifier = Modifier.size(26.dp))
+                }
+                if (done) Box(Modifier.align(Alignment.BottomEnd).offset(6.dp, 6.dp).size(22.dp)
+                    .clip(CircleShape).background(Clean).border(1.5.dp, Bg, CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(if (rest.isEmpty()) "" else lead, style = face, color = TextMain)
