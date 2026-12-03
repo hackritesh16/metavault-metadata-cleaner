@@ -2,6 +2,7 @@
 from pathlib import Path
 import subprocess
 import time
+from xml.etree import ElementTree
 
 from block_viewer_smoke import select
 from motion_smoke import PACKAGE, adb, shell
@@ -41,10 +42,18 @@ def run():
     select("Save to Pictures/MetaVault", tap=True)
     select('Allow access to "Pictures"', "Use this folder", "Allow access to Pictures", "Select", tap=True)
     select("Allow", tap=True)
+    # Capture the app/provider response while a short-lived save message is still visible.
+    shell("uiautomator", "dump", "/sdcard/video-save-return.xml")
+    tree = ElementTree.fromstring(shell("cat", "/sdcard/video-save-return.xml"))
+    print("After folder consent:", [n.get("text") for n in tree.iter("node") if n.get("text")], flush=True)
     for _ in range(30):
         if shell("sh", "-c", "'test -s " + output + " && echo ready || true'") == "ready":
             break
         time.sleep(.5)
+    else:
+        print("Pictures output:", shell("ls", "-laR", "/sdcard/Pictures"), flush=True)
+        print("Provider messages:", shell("logcat", "-d", "-t", "160", "-s", "DocumentsUI", "DocumentsProvider", "MediaProvider"), flush=True)
+        raise AssertionError("The verified copy was not found in Pictures/MetaVault after folder consent")
     target = Path("metadata-report/cleaned-fixture.mp4")
     adb("pull", output, str(target))
     content = target.read_bytes()
