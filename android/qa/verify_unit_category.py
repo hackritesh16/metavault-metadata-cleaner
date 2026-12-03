@@ -40,6 +40,9 @@ def navigation_contracts() -> None:
         "Scan observes refresh token": r"LaunchedEffect\(selectedUri,\s*fileName,\s*mime,\s*hasLocationAccess,\s*metadataReloadTick\)",
         "Browse action opens Edit": r"BrowserAction\.Edit\s*->\s*Page\.EDIT",
         "Edit page uses MetadataEditor": r"MetadataEditor\(kind,\s*editAvailable,\s*fields,\s*editValues,\s*busy\)",
+        "Cleaner opens MetaVault Browse": r"Page\.CLEANER\s*->\s*CleanerDashboard\(",
+        "Cleaner uses pending action route": r"pendingPage\s*=\s*when\s*\(action\)",
+        "Cleaner routes via in-app browser": r"Page\.CLEANER\s*->\s*CleanerDashboard\((?s:.*?)browseForMetadata\s*=\s*true(?s:.*?)page\s*=\s*Page\.BROWSE",
     }
     failures = [description for description, pattern in checks.items()
                 if re.search(pattern, app) is None]

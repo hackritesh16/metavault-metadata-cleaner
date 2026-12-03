@@ -910,24 +910,22 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                     Page.CLEANER -> CleanerDashboard(
                                         name = selectedUri?.let { fileName }, mime = mime,
                                         group = cleanerGroup, onGroup = { cleanerGroup = it },
-                                        onAction = { group, action ->
-                                            if (action == BrowserAction.Edit) {
-                                                // Match Home Edit: choose a file explicitly in the in-app
-                                                // browser rather than editing an unrelated previous file.
-                                                if (!busy) {
-                                                    browseForMetadata = true
-                                                    pendingPage = Page.EDIT
-                                                    editFrom = Page.CLEANER
-                                                    originPage = Page.CLEANER
-                                                    quickFlow = false
-                                                    page = Page.BROWSE
+                                        onBrowse = { navigateMainTab(Page.BROWSE) },
+                                        onAction = { _, action ->
+                                            if (!busy) {
+                                                // Cleaner actions always start file selection in MetaVault Browse.
+                                                // This prevents accidentally acting on a stale selected file.
+                                                browseForMetadata = true
+                                                pendingPage = when (action) {
+                                                    BrowserAction.Edit -> Page.EDIT
+                                                    BrowserAction.Remove -> Page.REMOVE
+                                                    else -> Page.VIEW
                                                 }
-                                            } else {
-                                                val target = if (action == BrowserAction.Remove) Page.REMOVE else Page.VIEW
-                                                val supported = action == BrowserAction.View ||
-                                                    BatchFormat.resolve(fileName, mime) != null
-                                                enter(target, pick = !supported || !group.includes(fileName, mime),
-                                                    types = group.typesFor(action))
+                                                originPage = Page.BROWSE
+                                                if (pendingPage == Page.EDIT) editFrom = Page.BROWSE
+                                                if (pendingPage == Page.REMOVE) removeFrom = Page.BROWSE
+                                                quickFlow = false
+                                                page = Page.BROWSE
                                             }
                                         },
                                         onConvert = { fileTools.open(selectedUri?.takeIf { family(fileName, mime) != FileFamily.OTHER }, converter = true) },

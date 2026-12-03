@@ -27,45 +27,104 @@ internal enum class CleanerGroup(val label: String, val types: Array<String>) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CleanerDashboard(
     name: String?, mime: String, group: CleanerGroup, onGroup: (CleanerGroup) -> Unit,
-    onAction: (CleanerGroup, BrowserAction) -> Unit,
+    onBrowse: () -> Unit, onAction: (CleanerGroup, BrowserAction) -> Unit,
     onConvert: () -> Unit, onBatch: () -> Unit, queueTotal: Int, complete: Int, running: Boolean
 ) {
     var formats by rememberSaveable { mutableStateOf(false) }
-    Text("Cleaner", style = MaterialTheme.typography.headlineMedium, color = TextMain)
+    PageHeading("Cleaner", "Inspect, edit and remove supported metadata on your device.")
     AuroraGlassCard {
-        Text("Metadata Cleaner & Editor", style = MaterialTheme.typography.titleLarge, color = TextMain)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CleanerGroup.entries.forEach { choice ->
-                FilterChip(selected = group == choice, onClick = { onGroup(choice) }, label = { Text(choice.label) })
+        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            AuroraIconContainer(Icons.Default.CleaningServices)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text("Metadata Cleaner & Editor", style = MaterialTheme.typography.titleMedium, color = TextMain)
+                Text("Choose a file and select your metadata operation.",
+                    style = MaterialTheme.typography.bodySmall, color = Muted)
             }
         }
-        val current = name?.takeIf { group.includes(it, mime) }
-        Text(current ?: "Choose a file when you open a tool.", color = Muted)
-        AuroraGlassButton("View Metadata", Icons.Default.Search, { onAction(group, BrowserAction.View) })
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AuroraOutlinedButton(onClick = { onAction(group, BrowserAction.Edit) }, modifier = Modifier.weight(1f)) { Text("Edit Metadata") }
-            AuroraOutlinedButton(onClick = { onAction(group, BrowserAction.Remove) }, modifier = Modifier.weight(1f)) { Text("Remove Metadata") }
+        HorizontalDivider(color = Muted.copy(alpha = 0.18f))
+        Text("File categories", color = TextMain, style = MaterialTheme.typography.labelLarge)
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            CleanerGroup.entries.forEach { choice ->
+                FilterChip(
+                    selected = group == choice, onClick = { onGroup(choice) },
+                    label = { Text(choice.label, maxLines = 1) },
+                    leadingIcon = if (group == choice) {
+                        { Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }
+                    } else null,
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = Surface2.copy(alpha = 0.35f),
+                        labelColor = TextMain,
+                        selectedContainerColor = AccentSoft.copy(alpha = 0.20f),
+                        selectedLabelColor = TextMain,
+                        selectedLeadingIconColor = AccentSoft
+                    )
+                )
+            }
         }
-        Text("Cleaning keeps encoded pixels and supported media streams. Review the prepared copy before saving.", style = MaterialTheme.typography.bodySmall, color = Muted)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("Current selection", style = MaterialTheme.typography.labelMedium, color = Muted)
+                Text(name?.takeIf { group.includes(it, mime) } ?: "Choose a file",
+                    style = MaterialTheme.typography.bodyMedium, color = TextMain,
+                    maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            }
+            AuroraTextButton(onClick = onBrowse) {
+                Icon(Icons.Default.FolderOpen, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Browse files")
+            }
+        }
+        // Full-width buttons are readable on narrow screens and with large accessibility fonts.
+        // All three actions now select their target file through the same in-app browser.
+        AuroraGlassButton("View Metadata", Icons.Default.Search, { onAction(group, BrowserAction.View) })
+        AuroraGlassButton("Edit Metadata", Icons.Default.Edit,
+            { onAction(group, BrowserAction.Edit) }, primary = false)
+        AuroraGlassButton("Remove Metadata", Icons.Default.CleaningServices,
+            { onAction(group, BrowserAction.Remove) }, primary = false)
+        Text("Only supported metadata is modified. Review the prepared copy before saving.",
+            style = MaterialTheme.typography.bodySmall, color = Muted)
     }
     AuroraGlassCard {
-        Text("Compression & Format Converter", style = MaterialTheme.typography.titleMedium)
-        Text("Resize images and video, adjust quality or export audio as M4A or FLAC.", color = Muted)
-        AuroraGlassButton("Open converter", Icons.Default.AspectRatio, onConvert)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            AuroraIconContainer(Icons.Default.AspectRatio)
+            Column(Modifier.weight(1f)) {
+                Text("Compression & Format Converter", color = TextMain,
+                    style = MaterialTheme.typography.titleMedium)
+                Text("Resize images, adjust quality, or convert supported media.",
+                    color = Muted, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        AuroraGlassButton("Open converter", Icons.Default.AspectRatio, onConvert, primary = false)
     }
     AuroraGlassCard {
-        Text("Batch Processing Queue", style = MaterialTheme.typography.titleMedium)
-        Text(if (queueTotal == 0) "Select multiple files, review output names and save verified copies."
-            else "$complete of $queueTotal processed" + if (running) " · Running" else "", color = Muted)
-        AuroraGlassButton(if (queueTotal == 0) "Choose batch files" else "Open queue", Icons.Default.Collections, onBatch)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            AuroraIconContainer(Icons.Default.Collections)
+            Column(Modifier.weight(1f)) {
+                Text("Batch Processing Queue", style = MaterialTheme.typography.titleMedium, color = TextMain)
+                Text(if (queueTotal == 0) "Select multiple files and save verified copies."
+                    else "$complete of $queueTotal processed" + if (running) " · Running" else "",
+                    color = Muted, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        AuroraGlassButton(if (queueTotal == 0) "Choose batch files" else "Open queue",
+            Icons.Default.Collections, onBatch, primary = false)
     }
     AuroraGlassCard {
         AuroraTextButton(onClick = { formats = !formats }) { Text(if (formats) "Hide format capabilities" else "Show format capabilities") }
         if (formats) {
-            Text("Clean · Edit · Compress", style = MaterialTheme.typography.titleMedium)
+            Text("Clean · Edit · Compress", style = MaterialTheme.typography.titleMedium, color = TextMain)
             val rows = listOf(
                 "JPEG / PNG / WebP" to "Clean metadata blocks · Edit supported EXIF · Compress or convert still images.",
                 "MP4" to "Clean and edit supported container tags by stream copy · Convert supported SDR video.",
