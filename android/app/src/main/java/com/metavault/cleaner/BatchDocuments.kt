@@ -47,8 +47,8 @@ internal fun backupOriginal(context: Context, uri: Uri, name: String, limit: Lon
     val location = File(dir, file.name + ".uri")
     try {
         val source = if (Build.VERSION.SDK_INT >= 29 && uri.authority == MediaStore.AUTHORITY &&
-            context.contentResolver.getType(uri)?.startsWith("image/") == true) {
-            // A backup of an Android-redacted photo cannot restore the previous embedded GPS data.
+            (limit == Mp4Metadata.LARGE_FILE_LIMIT || context.contentResolver.getType(uri)?.startsWith("image/") == true)) {
+            // Android can redact location metadata from media streams. Back up the original bytes.
             MediaStore.setRequireOriginal(uri)
         } else uri
         val digest = context.contentResolver.openInputStream(source)?.use { input ->
@@ -246,7 +246,7 @@ internal suspend fun saveCopyFromFile(
         decide = decide,
         create = { folder.newCopyFromFile(file, it, mime, sources) },
         replace = { entry ->
-            if (tree != null) retainWriteGrant(context, tree)
+            retainWriteGrant(context, tree)
             val backup = backupOriginal(context, entry.uri, entry.name, Mp4Metadata.LARGE_FILE_LIMIT)
             replaceVideo(context, entry.uri, file, backup)
             entry.name
@@ -299,7 +299,7 @@ internal fun replaceVideo(context: Context, uri: Uri, file: File, backup: File, 
     fun read() = resolver.openInputStream(uri) ?: error("Cannot read original video")
     if (expectedOriginal != null) {
         check(backup.inputStream().use { backupDigest(it, limit = Mp4Metadata.LARGE_FILE_LIMIT) }.contentEquals(expectedOriginal) &&
-            read().use { backupDigest(it, limit = Mp4Metadata.LARGE_FILE_LIMIT) }.contentEquals(expectedOriginal)) {
+            resolver.openInputStream(originalUri(context, uri))?.use { backupDigest(it, limit = Mp4Metadata.LARGE_FILE_LIMIT) }?.contentEquals(expectedOriginal) == true) {
             "The original changed after processing. Choose Save as new file."
         }
     }

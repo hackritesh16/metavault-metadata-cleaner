@@ -25,14 +25,18 @@ private fun durationLabel(ms: Long): String {
 internal fun VideoProcessing(name: String, started: Long, progress: VideoProgress, stopping: Boolean, onCancel: () -> Unit) {
     var now by remember(started) { mutableLongStateOf(started) }
     LaunchedEffect(started) {
-        while (true) { now = SystemClock.elapsedRealtime(); delay(250) }
+        delay(400)
+        while (true) {
+            now = SystemClock.elapsedRealtime()
+            delay(1_000)
+        }
     }
     val elapsed = now - started
     if (elapsed < 400) return
     val remaining = if (elapsed >= 1000 && progress.percent in 1..97)
         "≈ " + durationLabel(elapsed * (100 - progress.percent) / progress.percent) else "Estimating…"
-    Dialog(onDismissRequest = {}, properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)) {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
+    Dialog(onDismissRequest = {}, properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false, usePlatformDefaultWidth = false)) {
+        Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().padding(16.dp).verticalScroll(rememberScrollState())) {
             Surface(shape = AuroraLayout.cardShape, color = Surface2.copy(alpha = .96f)) {
                 AuroraGlassCard {
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
@@ -51,9 +55,11 @@ internal fun VideoProcessing(name: String, started: Long, progress: VideoProgres
                         "Elapsed time" to durationLabel(elapsed), "Est. remaining" to remaining,
                         "Status" to if (stopping) "Cancelling…" else "Running locally").forEach { (label, value) ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(label, color = Muted); Text(value, color = TextMain)
+                            Text(label, color = Muted)
+                            Text(value, color = TextMain)
                         }
                     }
+                    Text("Keep MetaVault open until the copy is ready.", color = Muted, style = MaterialTheme.typography.bodySmall)
                     AuroraOutlinedButton(onClick = onCancel, enabled = !stopping, modifier = Modifier.fillMaxWidth()) { Text("Cancel Operation") }
                 }
             }

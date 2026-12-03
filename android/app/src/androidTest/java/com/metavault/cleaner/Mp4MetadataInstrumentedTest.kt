@@ -5,7 +5,8 @@ import android.provider.MediaStore
 import java.io.File
 import java.io.DataOutputStream
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -44,10 +45,16 @@ class Mp4MetadataInstrumentedTest {
             resolver.update(source, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             val orig = requireNotNull(resolver.openInputStream(source)).use { backupDigest(it, limit = Mp4Metadata.LARGE_FILE_LIMIT) }
             val initial = context.cacheDir.list().orEmpty().toSet()
-            val cancelled = runCatching { Mp4Metadata.cleanFile(context, source) {
-                if (it.percent in 3..48) throw CancellationException("test")
-            } }.exceptionOrNull()
-            assertTrue(cancelled is CancellationException)
+            var producedAfterCancel = false
+            val job = launch {
+                Mp4Metadata.cleanFile(context, source) {
+                    if (it.percent in 3..48) cancel()
+                }
+                producedAfterCancel = true
+            }
+            job.join()
+            assertTrue(job.isCancelled)
+            assertFalse(producedAfterCancel)
             assertTrue(context.cacheDir.list().orEmpty().none { it.startsWith("metavault-large-") && it !in initial })
             val reports = mutableListOf<VideoProgress>()
             val prepared = Mp4Metadata.cleanFile(context, source, reports::add)
