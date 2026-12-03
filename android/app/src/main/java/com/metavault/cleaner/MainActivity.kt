@@ -533,7 +533,13 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         if (busy) return
         quickFlow = false
         if (destination == Page.REMOVE) removeFrom = page
-        if (destination == Page.EDIT) editFrom = page
+        if (destination == Page.EDIT) {
+            editFrom = page
+            // Entering the editor from an existing inspector must revalidate that
+            // file's metadata, just like a newly chosen file does. Avoid carrying
+            // an incomplete inspection into an otherwise empty Edit screen.
+            if (page == Page.VIEW) metadataReloadTick++
+        }
         if (page !in listOf(Page.VIEW, Page.EDIT, Page.REMOVE, Page.SAVE)) originPage = page
         pendingPage = destination
         readyBytes = null
@@ -1006,10 +1012,22 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                                     enabled = supported && !busy && !inspecting && inspectError == null)
                                             }
                                             Page.EDIT -> {
-                                                MetadataEditor(kind, editAvailable, fields, editValues, busy)
-                                                Text(status, color = Muted)
+                                                // Never show a blank editor when inspection has not produced fields.
+                                                // The shared inspector worker will populate fields when ready.
+                                                if (!inspecting && fields == null) {
+                                                    AuroraGlassCard {
+                                                        Text("Metadata could not be loaded for editing.", color = Warn)
+                                                        AuroraTextButton(enabled = !busy, onClick = { metadataReloadTick++ }) {
+                                                            Text("Retry metadata scan")
+                                                        }
+                                                    }
+                                                } else if (!inspecting && inspectError == null) {
+                                                    MetadataEditor(kind, editAvailable, fields, editValues, busy)
+                                                }
+                                                if (status.isNotBlank()) Text(status, color = Muted)
                                                 AuroraGlassButton("Save Changes", Icons.Default.Save, { prepareMetadata(true) },
-                                                    enabled = editAvailable && !busy && !inspecting && changedMetadata(fields.orEmpty(), editValues).isNotEmpty())
+                                                    enabled = editAvailable && !busy && !inspecting && inspectError == null &&
+                                                        fields != null && changedMetadata(fields.orEmpty(), editValues).isNotEmpty())
                                             }
                                             Page.SAVE -> {
                                                 Text(status, color = Muted)
