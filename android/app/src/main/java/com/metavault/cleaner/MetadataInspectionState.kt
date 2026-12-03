@@ -11,6 +11,7 @@ internal data class MetadataInspectionState(
     val document: MetadataDocumentRef? = null,
     val fields: List<MetaField>? = null,
     val canEdit: Boolean = false,
+    val checkingEdit: Boolean = false,
     val loading: Boolean = false,
     val error: String? = null
 ) {
@@ -23,14 +24,17 @@ internal data class MetadataInspectionState(
 
     /** A retry retains the prior fields until replacement data is actually ready. */
     fun begin(file: MetadataDocumentRef): MetadataInspectionState =
-        if (document == file) copy(loading = true, error = null)
+        if (document == file) copy(loading = true, checkingEdit = false, canEdit = false, error = null)
         else MetadataInspectionState(document = file, loading = true)
 
+    fun fieldsReady(file: MetadataDocumentRef, result: List<MetaField>): MetadataInspectionState =
+        if (document == file) copy(fields = result, loading = false, canEdit = false, checkingEdit = true, error = null) else this
+
     fun complete(file: MetadataDocumentRef, result: List<MetaField>, editable: Boolean): MetadataInspectionState =
-        if (document == file) copy(fields = result, canEdit = editable, loading = false, error = null)
+        if (document == file) copy(fields = result, canEdit = editable, checkingEdit = false, loading = false, error = null)
         else this
 
     fun fail(file: MetadataDocumentRef, message: String): MetadataInspectionState =
-        if (document == file) copy(loading = false, error = message)
+        if (document == file) copy(loading = false, checkingEdit = false, error = message)
         else this
 }

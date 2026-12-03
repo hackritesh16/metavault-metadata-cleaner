@@ -451,8 +451,8 @@ object MetadataEngine {
             Kind.PDF -> PdfMetadata.canEdit(context, load(context, uri))
             Kind.OFFICE -> OfficeMetadataEditor.canEdit(load(context, uri), name.substringAfterLast('.', ""))
             Kind.MP4 -> {
-                val size = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
-                size in 0..MAX_BYTES && Mp4Metadata.canEdit(context, load(context, uri))
+                val size = reportedSize(context, uri)
+                !exceedsMetadataLimit(size) && Mp4Metadata.canEdit(context, load(context, uri))
             }
             else -> false
         }
@@ -468,9 +468,19 @@ object MetadataEngine {
         }
 
     // ---------- Public API ----------
+    internal fun reportedSize(context: Context, uri: Uri): Long? {
+        val resolver = context.contentResolver
+        val fromQuery = runCatching {
+            resolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use {
+                if (it.moveToFirst() && !it.isNull(0)) it.getLong(0).takeIf { bytes -> bytes >= 0 } else null
+            }
+        }.getOrNull()
+        return fromQuery ?: runCatching { resolver.openAssetFileDescriptor(uri, "r")?.use { it.length.takeIf { n -> n >= 0 } } }.getOrNull()
+    }
+
     fun load(context: Context, uri: Uri, limit: Long = MAX_BYTES): ByteArray {
-        val size = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
-        check(size < 0 || size <= limit) { "File is larger than the ${limit / (1024 * 1024)} MB processing limit" }
+        val size = reportedSize(context, uri)
+        check(size == null || size <= limit) { "File is larger than the ${limit / (1024 * 1024)} MB processing limit" }
         return context.contentResolver.openInputStream(uri)?.use { readBounded(it, limit) } ?: error("Could not read this file")
     }
 
@@ -513,8 +523,8 @@ object MetadataEngine {
             Kind.MP4 -> {
                 // Large or unusual MP4s remain viewable via Android even if our safe
                 // metadata writer cannot read/remux them within its strict limits.
-                val size = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
-                val container = if (size > MAX_BYTES) emptyList() else runCatching {
+                val size = reportedSize(context, uri)
+                val container = if (exceedsMetadataLimit(size)) emptyList() else runCatching {
                     Mp4Metadata.inspect(context, load(context, uri))
                 }.getOrDefault(emptyList())
                 val platform = runCatching { inspectMedia(context, uri) }.getOrDefault(emptyList())
@@ -547,3 +557,5 @@ object MetadataEngine {
             else -> null
         }
 }
+
+internal fun exceedsMetadataLimit(bytes: Long?) = bytes != null && bytes > MetadataEngine.MAX_BYTES

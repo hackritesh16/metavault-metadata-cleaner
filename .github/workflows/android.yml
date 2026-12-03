@@ -1,5 +1,5 @@
 name: Android APK Build
-# Rebuild requested after Metadata Inspector gradient refinement.
+# Build the APK and run every JVM test once; enforce metadata, navigation and save gates separately.
 
 on:
   push:
@@ -26,6 +26,11 @@ on:
 
       viewer_smoke:
         description: Test advanced block viewing and export on Android
+        type: boolean
+        default: false
+
+      metadata_roundtrip:
+        description: Run metadata edit/save round-trip instrumentation on Android emulator (manual, slow)
         type: boolean
         default: false
 
@@ -87,17 +92,28 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      # Runs after the APK is uploaded, so a failing test turns the run red without hiding the APK.
-      - name: Run unit tests
+      # One JVM test run covers all the source-level metadata, navigation and
+      # Advanced Save logic; category gate jobs below verify those tests actually ran.
+      - name: Run all unit tests
         run: gradle -p android testDebugUnitTest
 
-      # Compile the real PDF and MP4 metadata round-trip tests before emulator execution.
-      - name: Compile metadata device tests
-        if: github.ref == 'refs/heads/feature/pdf-metadata-view-clean' || github.ref == 'refs/heads/feature/metavault-metadata-phase1-audio'
+      - name: Upload JUnit reports for quality gates
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: metavault-unit-reports
+          path: android/app/build/test-results/testDebugUnitTest/TEST-*.xml
+          if-no-files-found: warn
+          retention-days: 14
+
+      # Instrumentation tests need a real Android runtime. Only build them for
+      # explicitly requested manual runs, never on each push.
+      - name: Compile metadata device tests (manual)
+        if: github.event_name == 'workflow_dispatch' && inputs.metadata_roundtrip
         run: gradle -p android assembleDebugAndroidTest
 
-      - name: Upload metadata device test APK
-        if: github.ref == 'refs/heads/feature/metavault-metadata-phase1-audio'
+      - name: Upload metadata device test APK (manual)
+        if: github.event_name == 'workflow_dispatch' && inputs.metadata_roundtrip
         uses: actions/upload-artifact@v4
         with:
           name: metavault-metadata-tests
@@ -113,6 +129,45 @@ jobs:
         with:
           name: file-tools-tests
           path: android/app/build/outputs/apk/androidTest/debug/*.apk
+
+  metadata-tests:
+    name: Metadata engine tests
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: metavault-unit-reports
+          path: test-results
+      - name: Verify metadata unit tests
+        run: python3 android/qa/verify_unit_category.py metadata test-results
+
+  navigation-tests:
+    name: Navigation regression tests
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: metavault-unit-reports
+          path: test-results
+      - name: Verify navigation and Inspector-to-Edit regression
+        run: python3 android/qa/verify_unit_category.py navigation test-results
+
+  advanced-save-tests:
+    name: Advanced Save tests
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: metavault-unit-reports
+          path: test-results
+      - name: Verify rename, overwrite and metadata edit tests
+        run: python3 android/qa/verify_unit_category.py advanced-save test-results
 
   motion-smoke:
     name: Android emulator test (API ${{ matrix.api }}, two cores)
@@ -160,8 +215,8 @@ jobs:
           if-no-files-found: ignore
 
   metadata-device:
-    name: Metadata round-trip (Android API 29)
-    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/metavault-metadata-phase1-audio'
+    name: Metadata round-trip emulator (manual, API 29)
+    if: github.event_name == 'workflow_dispatch' && inputs.metadata_roundtrip
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -191,7 +246,7 @@ jobs:
             mkdir -p metadata-report
             adb install metadata-apk/app-x86_64-debug.apk
             adb install metadata-tests/app-debug-androidTest.apk
-            adb shell am instrument -w -r -e class com.metavault.cleaner.PdfMetadataInstrumentedTest,com.metavault.cleaner.Mp4MetadataInstrumentedTest,com.metavault.cleaner.BrowserFilesTest,com.metavault.cleaner.AudioConversionTest com.metavault.cleaner.test/androidx.test.runner.AndroidJUnitRunner | tee metadata-report/roundtrip.txt
+            adb shell am instrument -w -r -e class com.metavault.cleaner.MetadataWorkflowTest,com.metavault.cleaner.PdfMetadataInstrumentedTest,com.metavault.cleaner.Mp4MetadataInstrumentedTest,com.metavault.cleaner.BrowserFilesTest,com.metavault.cleaner.AudioConversionTest com.metavault.cleaner.test/androidx.test.runner.AndroidJUnitRunner | tee metadata-report/roundtrip.txt
             grep -E 'OK \([0-9]+ tests?\)' metadata-report/roundtrip.txt
             ! grep -E 'FAILURES|INSTRUMENTATION_FAILED' metadata-report/roundtrip.txt
             python3 android/qa/cleaner_smoke.py
