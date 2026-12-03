@@ -57,11 +57,11 @@ def large_mp4_contracts() -> None:
     processor = (base / "Mp4Metadata.kt").read_text(encoding="utf-8")
     exported = (base / "BatchDocuments.kt").read_text(encoding="utf-8")
     checks = {
-        "Large MP4 uses file-backed remux": "Mp4Metadata.cleanLarge(context, input)" in main,
-        "Original overwrite disabled for large MP4": "canOverwrite = readyFile == null" in main,
+        "Large MP4 uses file-backed remux": "Mp4Metadata.cleanFile(context, input)" in main,
+        "Video overwrite requires confirmation and verified backup": "confirmOverwrite = false; startOverwrite()" in main and "backupOriginal(context, uri, fileName" in main and "replaceVideo(context, uri, video, backup, expectedOriginal)" in main,
         "Large MP4 limit is bounded": "LARGE_FILE_LIMIT = 512L * 1024 * 1024" in processor,
         "Remux copies encoded streams": '"-map", "0", "-c", "copy"' in processor,
-        "File-backed save is used": "saveCopyFromFile(context, tree, file" in main,
+        "File-backed save is used": "saveCopyFromFile(context, destination, file" in main,
         "Save reads back and verifies SHA-256": "verifySavedFile(source, openReader)" in exported,
     }
     missing = [name for name, ok in checks.items() if not ok]

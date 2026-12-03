@@ -165,7 +165,7 @@ internal object Mp4Metadata {
     /** Larger MP4s must never go through the in-memory ByteArray metadata pipeline. */
     const val LARGE_FILE_LIMIT = 512L * 1024 * 1024
 
-    data class CleanedFile(val file: File, val removed: Int, val remaining: Int, val note: String)
+    data class CleanedFile(val file: File, val removed: Int, val remaining: Int, val note: String, val inputHash: ByteArray)
 
     /** Content URIs often have unknown AssetFileDescriptor lengths. Prefer OpenableColumns.SIZE. */
     fun inputSize(context: Context, uri: Uri): Long {
@@ -181,14 +181,14 @@ internal object Mp4Metadata {
     }
 
     /**
-     * Disk-backed, cancellable metadata-only remux for MP4 files over 64 MiB.
+     * Disk-backed, cancellable metadata-only remux for single-file MP4 removal.
      * Only compatible streams are copied; the original URI is never modified.
      * Caller owns the returned temporary file and must delete it when finished.
      */
-    suspend fun cleanLarge(context: Context, uri: Uri): CleanedFile {
+    suspend fun cleanFile(context: Context, uri: Uri, report: (VideoProgress) -> Unit = {}): CleanedFile {
         val advertised = inputSize(context, uri)
-        require(advertised in (MetadataEngine.MAX_BYTES + 1)..LARGE_FILE_LIMIT) {
-            "Large MP4 cleaning supports files above 64 MB and up to 512 MB."
+        require(advertised in 1..LARGE_FILE_LIMIT) {
+            "Choose a nonempty MP4 with a readable size of up to 512 MB."
         }
         val cache = context.cacheDir
         // Input spool + output remux both need space; fail before touching the original.
@@ -200,6 +200,12 @@ internal object Mp4Metadata {
         var delivered = false
         try {
             val ctx = currentCoroutineContext()
+            val hash = java.security.MessageDigest.getInstance("SHA-256")
+            var last = -1
+            fun update(percent: Int, stage: String, bytes: Long? = null) {
+                report(VideoProgress(stage, percent, advertised, bytes))
+            }
+            update(0, "Reading original")
             val header = ByteArray(16)
             var total = 0L
             context.contentResolver.openInputStream(uri)?.use { reader ->
@@ -217,12 +223,19 @@ internal object Mp4Metadata {
                         total += count
                         check(total <= LARGE_FILE_LIMIT) { "MP4 exceeds the 512 MB safe processing limit." }
                         writer.write(buffer, 0, count)
+                        hash.update(buffer, 0, count)
+                        val percent = (total * 48 / advertised).coerceAtMost(48).toInt()
+                        if (percent != last) { update(percent, "Reading original"); last = percent }
                     }
                 }
             } ?: error("Cannot read this MP4 file")
             require(total == advertised) { "Video file changed while it was being read. Choose it again." }
             require(looksLikeMp4(header)) { "Unsupported or invalid MP4 container." }
+            ctx.ensureActive()
+            update(48, "Checking video tracks")
             val before = probe(input, requireCopyable = true)
+            ctx.ensureActive()
+            update(49, "Removing container metadata", 0)
             val args = arrayOf(
                 "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
                 "-protocol_whitelist", "file", "-format_whitelist", "mov",
@@ -235,7 +248,9 @@ internal object Mp4Metadata {
             try {
                 while (!finished.await(250, TimeUnit.MILLISECONDS)) {
                     ctx.ensureActive()
-                    check(output.length() <= LARGE_FILE_LIMIT && cache.usableSpace > 24L * 1024 * 1024) {
+                    val written = output.length()
+                    update(49 + (written * 48 / advertised).coerceIn(0, 48).toInt(), "Removing container metadata", written)
+                    check(written <= LARGE_FILE_LIMIT && cache.usableSpace > 24L * 1024 * 1024) {
                         "MP4 output exceeds the safe limit or temporary storage ran out."
                     }
                 }
@@ -244,26 +259,29 @@ internal object Mp4Metadata {
                 if (finished.count != 0L) {
                     FFmpegKit.cancel(session.sessionId)
                     // Keep temporary input alive until the native writer has stopped.
-                    finished.await(10, TimeUnit.SECONDS)
+                    while (!finished.await(250, TimeUnit.MILLISECONDS)) FFmpegKit.cancel(session.sessionId)
                 }
             }
             require(ReturnCode.isSuccess(session.returnCode)) {
                 "MP4 stream-copy failed. Your original video remains unchanged."
             }
             check(output.length() in 1..LARGE_FILE_LIMIT) { "Output is empty or exceeds 512 MB." }
+            update(98, "Verifying tracks and metadata", output.length())
             val after = probe(output, requireCopyable = true)
+            ctx.ensureActive()
             verifyTracks(before, after)
             val originalTags = before.tags.filterKeys { it !in structural }
             check(originalTags.keys.none { after.tags[it].orEmpty().isNotBlank() }) {
                 "MP4 metadata verification failed; some original container tags remain."
             }
+            update(100, "Copy verified", output.length())
             delivered = true
             return CleanedFile(
                 file = output,
                 removed = originalTags.size,
                 remaining = after.tags.count { it.key !in structural },
                 note = "Verified MP4 container metadata removal. Video and audio were copied without re-encoding. " +
-                    "Stream-level or embedded metadata may still be present."
+                    "Stream-level or embedded metadata may still be present.", inputHash = hash.digest()
             )
         } finally {
             input.delete()

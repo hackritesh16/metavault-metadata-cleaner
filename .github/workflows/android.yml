@@ -29,6 +29,11 @@ on:
         type: boolean
         default: false
 
+      video_save:
+        description: Verify MP4 removal and Advanced Save on Android
+        type: boolean
+        default: false
+
       metadata_roundtrip:
         description: Run metadata edit/save round-trip instrumentation on Android emulator (manual, slow)
         type: boolean
@@ -109,11 +114,11 @@ jobs:
       # Instrumentation tests need a real Android runtime. Only build them for
       # explicitly requested manual runs, never on each push.
       - name: Compile metadata device tests (manual)
-        if: github.event_name == 'workflow_dispatch' && inputs.metadata_roundtrip
+        if: github.event_name == 'workflow_dispatch' && (inputs.metadata_roundtrip || inputs.video_save)
         run: gradle -p android assembleDebugAndroidTest
 
       - name: Upload metadata device test APK (manual)
-        if: github.event_name == 'workflow_dispatch' && inputs.metadata_roundtrip
+        if: github.event_name == 'workflow_dispatch' && (inputs.metadata_roundtrip || inputs.video_save)
         uses: actions/upload-artifact@v4
         with:
           name: metavault-metadata-tests
@@ -216,7 +221,7 @@ jobs:
 
   metadata-device:
     name: Metadata round-trip emulator (manual, API 29)
-    if: github.event_name == 'workflow_dispatch' && inputs.metadata_roundtrip
+    if: github.event_name == 'workflow_dispatch' && (inputs.metadata_roundtrip || inputs.video_save)
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -246,10 +251,11 @@ jobs:
             mkdir -p metadata-report
             adb install metadata-apk/app-x86_64-debug.apk
             adb install metadata-tests/app-debug-androidTest.apk
-            adb shell am instrument -w -r -e class com.metavault.cleaner.MetadataWorkflowTest,com.metavault.cleaner.PdfMetadataInstrumentedTest,com.metavault.cleaner.Mp4MetadataInstrumentedTest,com.metavault.cleaner.BrowserFilesTest,com.metavault.cleaner.AudioConversionTest com.metavault.cleaner.test/androidx.test.runner.AndroidJUnitRunner | tee metadata-report/roundtrip.txt
+            adb shell am instrument -w -r -e class "${{ inputs.metadata_roundtrip && 'com.metavault.cleaner.MetadataWorkflowTest,com.metavault.cleaner.PdfMetadataInstrumentedTest,com.metavault.cleaner.Mp4MetadataInstrumentedTest,com.metavault.cleaner.BrowserFilesTest,com.metavault.cleaner.AudioConversionTest' || 'com.metavault.cleaner.Mp4MetadataInstrumentedTest' }}" com.metavault.cleaner.test/androidx.test.runner.AndroidJUnitRunner | tee metadata-report/roundtrip.txt
             grep -E 'OK \([0-9]+ tests?\)' metadata-report/roundtrip.txt
             ! grep -E 'FAILURES|INSTRUMENTATION_FAILED' metadata-report/roundtrip.txt
-            python3 android/qa/cleaner_smoke.py
+            if [ "${{ inputs.metadata_roundtrip }}" = "true" ]; then python3 android/qa/cleaner_smoke.py; fi
+            if [ "${{ inputs.video_save }}" = "true" ]; then python3 android/qa/video_save_smoke.py; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

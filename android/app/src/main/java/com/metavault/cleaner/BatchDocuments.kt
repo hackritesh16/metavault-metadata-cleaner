@@ -41,7 +41,7 @@ internal fun replaceVerified(context: Context, target: Uri, name: String, bytes:
     return name
 }
 
-internal fun backupOriginal(context: Context, uri: Uri, name: String): File {
+internal fun backupOriginal(context: Context, uri: Uri, name: String, limit: Long = MetadataEngine.MAX_BYTES): File {
     val dir = File(context.filesDir, "backups").apply { mkdirs() }
     val file = File.createTempFile(System.currentTimeMillis().toString() + "-", "__" + sanitizeName(name).take(64) + ".bak", dir)
     val location = File(dir, file.name + ".uri")
@@ -52,9 +52,9 @@ internal fun backupOriginal(context: Context, uri: Uri, name: String): File {
             MediaStore.setRequireOriginal(uri)
         } else uri
         val digest = context.contentResolver.openInputStream(source)?.use { input ->
-            file.outputStream().use { out -> backupDigest(input, out).also { out.fd.sync() } }
+            file.outputStream().use { out -> backupDigest(input, out, limit).also { out.fd.sync() } }
         } ?: error("Could not read the previous file")
-        check(file.inputStream().use { backupDigest(it) }.contentEquals(digest)) { "Backup verification failed" }
+        check(file.inputStream().use { backupDigest(it, limit = limit) }.contentEquals(digest)) { "Backup verification failed" }
         location.writeText(uri.toString())
         return file
     } catch (e: Exception) {
@@ -78,10 +78,13 @@ internal class ExportFolder(private val context: Context, private val tree: Uri?
     private val gallery = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
     private val pictures = Environment.DIRECTORY_PICTURES + "/MetaVault/"
 
+    private fun folderId(folder: Uri) = if (DocumentsContract.isDocumentUri(context, folder))
+        DocumentsContract.getDocumentId(folder) else DocumentsContract.getTreeDocumentId(folder)
+
     fun entries(name: String): List<FolderEntry> {
         val matches = mutableListOf<FolderEntry>()
         if (tree != null) {
-            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, folderId(tree))
             val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
             val cursor = resolver.query(children, columns, null, null, null) ?: error("Cannot inspect the chosen folder")
             cursor.use {
@@ -142,15 +145,15 @@ internal class ExportFolder(private val context: Context, private val tree: Uri?
     }
 
     /** Large MP4s stay file-backed throughout Advanced Save; never allocate video-sized arrays. */
-    fun newCopyFromFile(source: File, name: String, mime: String, sources: Set<Pair<String?, String>>): String {
-        val folder = requireNotNull(tree) { "Choose a folder to save a large video." }
-        val parent = DocumentsContract.buildDocumentUriUsingTree(folder, DocumentsContract.getTreeDocumentId(folder))
+    fun newCopyFromFile(source: File, name: String, mime: String, sources: SelectedSources): String {
+        val folder = requireNotNull(tree)
+        val parent = DocumentsContract.buildDocumentUriUsingTree(folder, folderId(folder))
         val uri = DocumentsContract.createDocument(resolver, parent, mime, name)
             ?: error("Could not create the new video")
+        check(!sources.contains(uri)) { "Provider returned a selected original" }
         fun deleteNew() = DocumentsContract.deleteDocument(resolver, uri)
         var writing = false
         try {
-            check(documentKey(uri) !in sources) { "Provider returned the selected original" }
             if (displayName(context, uri) != name) throw NameUnavailable()
             writing = true
             writeVerifiedFile(
@@ -213,20 +216,41 @@ internal suspend fun saveCopy(
 }
 
 
-/** Save a large video to a chosen folder. Existing files and the original are never overwritten. */
+// Android restricts the MediaStore video collection to Movies/DCIM on some versions.
+internal const val PICTURES_ID = "primary:Pictures"
+internal const val STORAGE_AUTHORITY = "com.android.externalstorage.documents"
+
+internal fun isVideoAlbumGrant(uri: Uri): Boolean = uri.authority == STORAGE_AUTHORITY &&
+    DocumentsContract.isTreeUri(uri) && DocumentsContract.getTreeDocumentId(uri) in setOf(PICTURES_ID, "$PICTURES_ID/MetaVault")
+
+internal fun videoAlbum(context: Context, tree: Uri): Uri {
+    require(isVideoAlbumGrant(tree)) { "Select Pictures or Pictures/MetaVault to use this shortcut." }
+    if (DocumentsContract.getTreeDocumentId(tree) == "$PICTURES_ID/MetaVault") return tree
+    val matches = ExportFolder(context, tree).entries("MetaVault")
+    if (matches.isNotEmpty()) return matches.single().also { check(it.directory) { "MetaVault is already a file in Pictures." } }.uri
+    val parent = DocumentsContract.buildDocumentUriUsingTree(tree, PICTURES_ID)
+    return DocumentsContract.createDocument(context.contentResolver, parent, Document.MIME_TYPE_DIR, "MetaVault")
+        ?: error("Could not create Pictures/MetaVault")
+}
+
+/** Save the prepared video through the same naming and collision choices as other exports. */
 internal suspend fun saveCopyFromFile(
     context: Context, tree: Uri?, file: File, stem: String, ext: String, mime: String,
     sources: SelectedSources, decide: suspend (NameClash) -> CollisionChoice
 ): String? {
     require(file.isFile && file.length() > 0L) { "The prepared video is no longer available." }
     require(ext.equals("mp4", ignoreCase = true)) { "File-backed output is only supported for MP4." }
-    require(tree != null) { "Choose a folder for the cleaned video." }
-    val folder = ExportFolder(context, tree)
+    val folder = ExportFolder(context, requireNotNull(tree))
     return exportNamed(stem, ext, folder::entries,
-        replaceable = { false },
+        replaceable = { !it.directory && !sources.contains(it.uri) },
         decide = decide,
-        create = { folder.newCopyFromFile(file, it, mime, sources.keys) },
-        replace = { error("Large-video overwriting is disabled to protect the original.") }
+        create = { folder.newCopyFromFile(file, it, mime, sources) },
+        replace = { entry ->
+            if (tree != null) retainWriteGrant(context, tree)
+            val backup = backupOriginal(context, entry.uri, entry.name, Mp4Metadata.LARGE_FILE_LIMIT)
+            replaceVideo(context, entry.uri, file, backup)
+            entry.name
+        }
     )
 }
 
@@ -267,4 +291,20 @@ internal fun writeVerifiedFile(
         }
         throw failure
     }
+}
+
+
+internal fun replaceVideo(context: Context, uri: Uri, file: File, backup: File, expectedOriginal: ByteArray? = null) {
+    val resolver = context.contentResolver
+    fun read() = resolver.openInputStream(uri) ?: error("Cannot read original video")
+    if (expectedOriginal != null) {
+        check(backup.inputStream().use { backupDigest(it, limit = Mp4Metadata.LARGE_FILE_LIMIT) }.contentEquals(expectedOriginal) &&
+            read().use { backupDigest(it, limit = Mp4Metadata.LARGE_FILE_LIMIT) }.contentEquals(expectedOriginal)) {
+            "The original changed after processing. Choose Save as new file."
+        }
+    }
+    writeWithRecovery(backup, openWriter = { resolver.openOutputStream(uri, "rwt") ?: error("Cannot overwrite video") },
+        openReader = ::read, recoveryLimit = Mp4Metadata.LARGE_FILE_LIMIT,
+        write = { out -> file.inputStream().use { it.copyTo(out, 64 * 1024) } },
+        verify = { verifySavedFile(file, ::read) })
 }

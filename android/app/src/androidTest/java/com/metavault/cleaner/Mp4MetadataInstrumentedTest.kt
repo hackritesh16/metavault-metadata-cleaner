@@ -1,6 +1,11 @@
 package com.metavault.cleaner
 
-import android.util.Base64
+import android.content.ContentValues
+import android.provider.MediaStore
+import java.io.File
+import java.io.DataOutputStream
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CancellationException
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -12,11 +17,63 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class Mp4MetadataInstrumentedTest {
     // One-second 16x16 MPEG4 sample with original title/artist tags; no private user media.
-    private val fixture = "AAAAHGZ0eXBpc29tAAACAGlzb21pc28ybXA0MQAAAAhmcmVlAAAAHG1kYXQAAAGzABAHAAABthYJGFBtgsgeDwAAA4dtb292AAAAbG12aGQAAAAAAAAAAAAAAAAAAAPoAAAD6AABAAABAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAACa3RyYWsAAABcdGtoZAAAAAMAAAAAAAAAAAAAAAEAAAAAAAAD6AAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAEAAAABAAAAAAACRlZHRzAAAAHGVsc3QAAAAAAAAAAQAAA+gAAAAAAAEAAAAAAeNtZGlhAAAAIG1kaGQAAAAAAAAAAAAAAAAAAEAAAABAAFXEAAAAAAAtaGRscgAAAAAAAAAAdmlkZQAAAAAAAAAAAAAAAFZpZGVvSGFuZGxlcgAAAAGObWluZgAAABR2bWhkAAAAAQAAAAAAAAAAAAAAJGRpbmYAAAAcZHJlZgAAAAAAAAABAAAADHVybCAAAAABAAABTnN0YmwAAADqc3RzZAAAAAAAAAABAAAA2m1wNHYAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAEAAQAEgAAABIAAAAAAAAAAETTGF2YzYxLjE5LjEwMSBtcGVnNAAAAAAAAAAAAAAAAAAY//8AAABgZXNkcwAAAAADgICATwABAASAgIBBIBEAAAAAAw1AAAAAoAWAgIAvAAABsAEAAAG1iRMAAAEAAAABIADEjYgADQCEAhRjAAABskxhdmM2MS4xOS4xMDEGgICAAQIAAAAQcGFzcAAAAAEAAAABAAAAFGJ0cnQAAAAAAAMNQAAAAKAAAAAYc3R0cwAAAAAAAAABAAAAAQAAQAAAAAAcc3RzYwAAAAAAAAABAAAAAQAAAAEAAAABAAAAFHN0c3oAAAAAAAAAFAAAAAEAAAAUc3RjbwAAAAAAAAABAAAALAAAAKh1ZHRhAAAAoG1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAG1kaXJhcHBsAAAAAAAAAAAAAAAAc2lsc3QAAAAjqW5hbQAAABtkYXRhAAAAAQAAAABQcml2YXRlVGVzdAAAACSpQVJUAAAAHGRhdGEAAAABAAAAAEhpZGRlbkFydGlzdAAAACSpdG9vAAAAHGRhdGEAAAABAAAAAExhdmY2MS43LjEwMw=="
+    private fun sample() = InstrumentationRegistry.getInstrumentation().context.assets.open("video/metadata-sample.mp4").use { it.readBytes() }
+
+    @Test fun largeVideoProgressCancelOverwriteAndRestore() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val resolver = context.contentResolver
+        val gallery = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        val stem = "metavault-test-" + System.nanoTime()
+        val source = requireNotNull(resolver.insert(gallery, ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "$stem.mp4")
+            put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "Movies/MetaVault/")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }))
+        val generated = mutableListOf<File>()
+        try {
+            // Valid top-level free atom makes this a >64 MiB source without extra heap use.
+            val fixtureBytes = sample()
+            DataOutputStream(requireNotNull(resolver.openOutputStream(source))).use { out ->
+                out.write(fixtureBytes)
+                out.writeInt(64 * 1024 * 1024 + 8)
+                out.writeBytes("free")
+                val slab = ByteArray(64 * 1024)
+                repeat(1024) { out.write(slab) }
+            }
+            resolver.update(source, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            val orig = requireNotNull(resolver.openInputStream(source)).use { backupDigest(it, limit = Mp4Metadata.LARGE_FILE_LIMIT) }
+            val initial = context.cacheDir.list().orEmpty().toSet()
+            val cancelled = runCatching { Mp4Metadata.cleanFile(context, source) {
+                if (it.percent in 3..48) throw CancellationException("test")
+            } }.exceptionOrNull()
+            assertTrue(cancelled is CancellationException)
+            assertTrue(context.cacheDir.list().orEmpty().none { it.startsWith("metavault-large-") && it !in initial })
+            val reports = mutableListOf<VideoProgress>()
+            val prepared = Mp4Metadata.cleanFile(context, source, reports::add)
+            generated += prepared.file
+            assertTrue(reports.zipWithNext().all { it.first.percent <= it.second.percent })
+            assertEquals(100, reports.last().percent)
+            assertEquals(prepared.file.length(), reports.last().output)
+            assertTrue(orig.contentEquals(prepared.inputHash))
+            val backup = backupOriginal(context, source, "$stem.mp4", Mp4Metadata.LARGE_FILE_LIMIT)
+            generated += backup
+            generated += File(backup.path + ".uri")
+            replaceVideo(context, source, prepared.file, backup, prepared.inputHash)
+            verifySavedFile(prepared.file) { requireNotNull(resolver.openInputStream(source)) }
+            replaceVideo(context, source, backup, backup)
+            assertTrue(requireNotNull(resolver.openInputStream(source)).use {
+                backupDigest(it, limit = Mp4Metadata.LARGE_FILE_LIMIT)
+            }.contentEquals(orig))
+        } finally {
+            resolver.delete(source, null, null)
+            generated.forEach { it.delete() }
+        }
+    }
 
     @Test fun videoContainerTags_canEditAndCleanWithoutChangingTracks() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val original = Base64.decode(fixture, Base64.DEFAULT)
+        val original = sample()
         assertEquals(MetadataEngine.Kind.MP4, MetadataEngine.kindOf("sample.mp4", "video/mp4"))
         assertTrue(Mp4Metadata.canEdit(context, original))
         val fields = Mp4Metadata.inspect(context, original).associate { it.key to it.value }
