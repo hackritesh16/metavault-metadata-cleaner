@@ -102,6 +102,7 @@ private enum class Page(val label: String) {
 }
 
 private val LibraryPages = setOf(Page.PHOTOS, Page.VIDEOS, Page.AUDIO, Page.PDFS, Page.DOCS)
+private val SwipeTabPages = listOf(Page.HOME, Page.BROWSE, Page.CLEANER, Page.HISTORY, Page.SETTINGS)
 
 internal data class HistoryEntry(val name: String, val detail: String, val recordedAt: Long = android.os.SystemClock.elapsedRealtimeNanos())
 internal data class DeviceMedia(val uri: Uri, val name: String, val mime: String, val category: String, val size: Long?, val modified: Long?, val folder: String? = null)
@@ -282,6 +283,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     val glassState = remember { if (supportsArm64LiquidGlass()) dev.chrisbanes.haze.HazeState() else null }
     val snackbar = remember { SnackbarHostState() }
     var page by remember { mutableStateOf(Page.HOME) }
+    var primarySlideDirection by remember { mutableIntStateOf(0) }
     var customPhotoUri by remember { mutableStateOf(context.getSharedPreferences("metavault_ui", Context.MODE_PRIVATE).getString("background_photo", null)) }
     val previewThemes = AppearanceState.current.preview
     val homeScrollState = rememberScrollState()
@@ -345,6 +347,39 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     val accessByPage = remember(reloadTick) { LibraryPages.associateWith { mediaAccess(context, it) } }
     val browserState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val kind = if (selectedUri != null) MetadataEngine.kindOf(fileName, mime) else MetadataEngine.Kind.UNSUPPORTED
+
+    // Main tabs share swipe/tap navigation; nested metadata and save screens never join the pager.
+    fun navigateMainTab(target: Page) {
+        if (busy || target !in SwipeTabPages || target == page) return
+        val oldIndex = SwipeTabPages.indexOf(page)
+        val newIndex = SwipeTabPages.indexOf(target)
+        primarySlideDirection = if (oldIndex < 0) 0 else if (newIndex > oldIndex) 1 else -1
+        browseForMetadata = false
+        page = target
+    }
+    LaunchedEffect(page) {
+        if (page !in SwipeTabPages) primarySlideDirection = 0
+    }
+    val isRtl = androidx.compose.ui.platform.LocalLayoutDirection.current == LayoutDirection.Rtl
+    val mainPageSwipe = if (page in SwipeTabPages && !busy && !browseForMetadata) {
+        Modifier.pointerInput(page, isRtl) {
+            var dragged = 0f
+            detectHorizontalDragGestures(
+                onDragStart = { dragged = 0f },
+                onDragCancel = { dragged = 0f },
+                onDragEnd = {
+                    val index = SwipeTabPages.indexOf(page)
+                    val nextIndex = nextSwipeTabIndex(
+                        index, dragged, size.width.toFloat(), isRtl, SwipeTabPages.size
+                    )
+                    if (nextIndex != index) navigateMainTab(SwipeTabPages[nextIndex])
+                }
+            ) { change, delta ->
+                dragged += delta
+                change.consume()
+            }
+        }
+    } else Modifier
 
     fun say(message: String, saved: Boolean = false) {
         status = message
@@ -755,12 +790,17 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                     }
                 },
                 bottomBar = {
-                    StableGlassBottomBar(page = page, enabled = !busy, onPageSelected = { if (!busy) { browseForMetadata = false; page = it } })
+                    StableGlassBottomBar(page = page, enabled = !busy, onPageSelected = { navigateMainTab(it) })
                 }
             ) { padding ->
                 AuroraContentFrame(padding) {
                     Header(home = page == Page.HOME)
-                    AuroraPageMotion(page, Modifier.weight(1f).fillMaxWidth()) {
+                    AuroraPageMotion(
+                        page, Modifier.weight(1f).fillMaxWidth().then(mainPageSwipe),
+                        slideDirection = if (page in SwipeTabPages) {
+                            primarySlideDirection * (if (isRtl) -1 else 1)
+                        } else 0
+                    ) {
                         if (page == Page.BROWSE) {
                             browserState.SaveableStateProvider("browse") {
                                 val requests = listOf(Page.PHOTOS, Page.VIDEOS, Page.AUDIO).filter {
@@ -813,7 +853,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                         onResize = { fileTools.open(null) },
                                         media = deviceMedia, loading = libraryLoading,
                                         recent = (fileTools.history + history).sortedByDescending { it.recordedAt },
-                                        reloadTick = reloadTick, onCategory = { page = it }, onHistory = { page = Page.HISTORY },
+                                        reloadTick = reloadTick, onCategory = { page = it }, onHistory = { navigateMainTab(Page.HISTORY) },
                                         onInspect = {
                                             if (!busy) {
                                                 browseForMetadata = true
@@ -842,7 +882,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                                 page = Page.BROWSE
                                             }
                                         },
-                                        onBrowse = { browseForMetadata = false; page = Page.BROWSE },
+                                        onBrowse = { navigateMainTab(Page.BROWSE) },
                                         onResumeFile = { enter(Page.VIEW) }
                                     )
                                     Page.CLEANER -> CleanerDashboard(

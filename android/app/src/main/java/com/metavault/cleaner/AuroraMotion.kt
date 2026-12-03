@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 
 internal const val NavigationMillis = 300
 private const val CardMillis = 240
@@ -41,7 +42,7 @@ internal fun systemMotionEnabled(): Boolean {
 }
 
 @Composable
-internal fun AuroraPageMotion(page: Any, modifier: Modifier, content: @Composable () -> Unit) {
+internal fun AuroraPageMotion(page: Any, modifier: Modifier, slideDirection: Int = 0, content: @Composable () -> Unit) {
     key(page) {
         val enabled = LocalMotionEnabled.current
         val entrance = remember { Animatable(if (enabled) 0f else 1f) }
@@ -53,7 +54,10 @@ internal fun AuroraPageMotion(page: Any, modifier: Modifier, content: @Composabl
         val active = enabled && !settled
         Box(modifier.then(if (active) Modifier.graphicsLayer {
             val fraction = FastOutSlowInEasing.transform(entrance.value)
-            translationX = 8.dp.toPx() * (1 - fraction)
+            // Only main-tab changes slide across the screen; other pages retain subtle entrance motion.
+            translationX = if (slideDirection == 0) 8.dp.toPx() * (1f - fraction)
+                else slideDirection * size.width * 0.42f * (1f - fraction)
+            if (slideDirection != 0) alpha = 0.75f + 0.25f * fraction
         } else Modifier)) {
             CompositionLocalProvider(LocalPageEntrance provides if (active) entrance.asState() else null, content = content)
         }
@@ -132,4 +136,14 @@ internal fun AuroraSuccessMark() {
         modifier = Modifier.size(24.dp).then(if (enabled) Modifier.graphicsLayer {
             scaleX = arrival.value; scaleY = arrival.value
         } else Modifier))
+}
+
+/** One tab per deliberate horizontal swipe. Returns the current index at edges or below threshold. */
+internal fun nextSwipeTabIndex(
+    current: Int, dragPx: Float, widthPx: Float, rtl: Boolean, totalTabs: Int
+): Int {
+    if (totalTabs <= 0 || current !in 0 until totalTabs || !dragPx.isFinite() ||
+        !widthPx.isFinite() || widthPx <= 0f || abs(dragPx) < widthPx * 0.18f) return current
+    val logicalDrag = if (rtl) -dragPx else dragPx
+    return (current + if (logicalDrag < 0f) 1 else -1).coerceIn(0, totalTabs - 1)
 }
