@@ -39,7 +39,7 @@ def run():
     Path("metadata-report").mkdir(exist_ok=True)
     Path("metadata-report/video-advanced-save.png").write_bytes(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
     select("Save to Pictures/MetaVault", tap=True)
-    select("Use this folder", "Allow access to Pictures", "Select", tap=True)
+    select('Allow access to "Pictures"', "Use this folder", "Allow access to Pictures", "Select", tap=True)
     select("Allow", tap=True)
     for _ in range(30):
         if shell("sh", "-c", "'test -s " + output + " && echo ready || true'") == "ready":
