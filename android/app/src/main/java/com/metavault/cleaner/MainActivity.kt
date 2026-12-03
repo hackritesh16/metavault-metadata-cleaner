@@ -777,6 +777,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                     onPick = {
                                         if (!browseForMetadata) pendingPage = Page.VIEW
                                         if (pendingPage == Page.REMOVE) removeFrom = Page.BROWSE
+                                        if (pendingPage == Page.EDIT) editFrom = Page.BROWSE
                                         quickFlow = false
                                         picker.launch(arrayOf("*/*"))
                                     }, onFile = ::openMedia)
@@ -829,7 +830,18 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                                 originPage = Page.HOME
                                                 page = Page.BROWSE
                                             }
-                                        }, onEdit = { enter(Page.EDIT) },
+                                        }, onEdit = {
+                                            if (!busy) {
+                                                // Home metadata tools must always use the in-app browser,
+                                                // even when a file from an earlier session is still selected.
+                                                browseForMetadata = true
+                                                pendingPage = Page.EDIT
+                                                editFrom = Page.HOME
+                                                originPage = Page.HOME
+                                                quickFlow = false
+                                                page = Page.BROWSE
+                                            }
+                                        },
                                         onBrowse = { browseForMetadata = false; page = Page.BROWSE },
                                         onResumeFile = { enter(Page.VIEW) }
                                     )
