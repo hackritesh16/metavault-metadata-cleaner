@@ -190,40 +190,34 @@ internal fun MetadataRemovalSummary(kind: MetadataEngine.Kind, fields: List<Meta
         Text("Cleaning removes only metadata supported by this format. Review the prepared copy on the save screen.", color = Muted)
     }
 }
+/** All detected metadata stays visible in its original block; only supported fields are editable. */
 @Composable
-internal fun MetadataEditor(kind: MetadataEngine.Kind, editable: Boolean, fields: List<MetaField>?, values: MutableMap<String, String>, busy: Boolean) {
+internal fun MetadataEditor(
+    kind: MetadataEngine.Kind,
+    editable: Boolean,
+    fields: List<MetaField>?,
+    values: MutableMap<String, String>,
+    busy: Boolean
+) {
     if (fields == null) return
+
     val editableKeys: Set<String> = if (kind == MetadataEngine.Kind.IMAGE)
         MetadataEngine.EDITABLE_IMAGE_TAGS.keys else MetadataEngine.editableFields(kind).toSet()
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-    val groups = remember(kind, fields, editableKeys) {
-        val existing = fields.filter { it.key !in editableKeys }
-        groupMetadata(kind, existing)
-    }
+    // Preserve every inspected field, including editable fields, under the same
+    // category as View Metadata. Do not silently hide editable fields from groups.
+    val groups = remember(kind, fields) { groupMetadata(kind, fields) }
+    val existingKeys = remember(fields) { fields.map { it.key }.toSet() }
+    val addableKeys = editableKeys.filterNot { it in existingKeys }
 
-    if (editable && editableKeys.isNotEmpty()) {
-        var editorsOpen by rememberSaveable(kind) { mutableStateOf(false) }
-        AuroraGlassCard {
-            AuroraTextButton(onClick = { editorsOpen = !editorsOpen }) {
-                Text("Editable metadata (${editableKeys.size}) · " + if (editorsOpen) "Show less" else "Show more")
-            }
-            if (editorsOpen) editableKeys.forEach { label ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    OutlinedTextField(value = values[label].orEmpty(), onValueChange = { values[label] = it },
-                        label = { Text(label) }, enabled = !busy, singleLine = false,
-                        modifier = Modifier.weight(1f))
-                    IconButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(values[label].orEmpty())) }) {
-                        Icon(androidx.compose.material.icons.Icons.Default.ContentCopy,
-                            contentDescription = "Copy $label", tint = AccentSoft)
-                    }
-                }
-            }
-        }
-    } else {
+    if (!editable) {
         Text("Editing is unavailable for this file. You can still inspect and copy its metadata.", color = Muted)
     }
+    if (fields.isEmpty()) {
+        Text("No embedded metadata detected.", color = Muted)
+    }
 
-    if (groups.isEmpty() && fields.isEmpty()) Text("No metadata detected.", color = Muted)
+    // The Edit screen starts collapsed, unlike View Metadata, which starts expanded.
     groups.forEach { (title, group) ->
         var expanded by rememberSaveable(kind, title) { mutableStateOf(false) }
         AuroraGlassCard {
@@ -231,18 +225,59 @@ internal fun MetadataEditor(kind: MetadataEngine.Kind, editable: Boolean, fields
                 Text("$title (${group.size}) · " + if (expanded) "Show less" else "Show more")
             }
             if (expanded) group.forEachIndexed { index, field ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text(field.key, color = Muted, style = MaterialTheme.typography.labelMedium)
-                        Text(field.value, color = TextMain, style = TechnicalLabel, softWrap = true)
+                val supportsEditing = editable && field.key in editableKeys
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (supportsEditing) {
+                        OutlinedTextField(
+                            value = values[field.key] ?: field.value,
+                            onValueChange = { values[field.key] = it },
+                            label = { Text(field.key) },
+                            enabled = !busy,
+                            modifier = Modifier.weight(1f)
+                        )
+                    } else {
+                        Column(Modifier.weight(1f)) {
+                            Text(field.key, color = Muted, style = MaterialTheme.typography.labelMedium)
+                            Text(field.value, color = TextMain, style = TechnicalLabel, softWrap = true)
+                        }
                     }
-                    IconButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(field.value)) }) {
-                        Icon(androidx.compose.material.icons.Icons.Default.ContentCopy,
-                            contentDescription = "Copy ${field.key}", tint = AccentSoft)
+                    IconButton(onClick = {
+                        val text = if (supportsEditing) values[field.key] ?: field.value else field.value
+                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
+                    }) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy ${field.key}", tint = AccentSoft)
                     }
                 }
                 if (index != group.lastIndex) HorizontalDivider(color = Muted.copy(alpha = 0.18f))
+            }
+        }
+    }
+
+    // Supported tags absent from the original file can be added without
+    // inventing an editor for unsupported EXIF, XMP or C2PA fields.
+    if (editable && addableKeys.isNotEmpty()) {
+        var expanded by rememberSaveable(kind, "add-editable") { mutableStateOf(false) }
+        AuroraGlassCard {
+            AuroraTextButton(onClick = { expanded = !expanded }) {
+                Text("Add editable fields (${addableKeys.size}) · " + if (expanded) "Show less" else "Show more")
+            }
+            if (expanded) addableKeys.forEach { label ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = values[label].orEmpty(),
+                        onValueChange = { values[label] = it },
+                        label = { Text(label) },
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(values[label].orEmpty())) }) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy $label", tint = AccentSoft)
+                    }
+                }
             }
         }
     }
