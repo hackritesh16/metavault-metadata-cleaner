@@ -55,6 +55,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -101,6 +102,13 @@ private enum class Page(val label: String) {
 }
 
 private val LibraryPages = setOf(Page.PHOTOS, Page.VIDEOS, Page.AUDIO, Page.PDFS, Page.DOCS)
+private fun pageDepth(page: Page): Int = when (page) {
+    Page.VIEW, Page.ABOUT, Page.APPEARANCE, Page.PHOTOS, Page.VIDEOS, Page.AUDIO, Page.PDFS, Page.DOCS -> 1
+    Page.EDIT, Page.REMOVE -> 2
+    Page.SAVE -> 3
+    else -> 0
+}
+private val SwipeTabPages = listOf(Page.HOME, Page.BROWSE, Page.CLEANER, Page.HISTORY, Page.SETTINGS)
 
 internal data class HistoryEntry(val name: String, val detail: String, val recordedAt: Long = android.os.SystemClock.elapsedRealtimeNanos())
 internal data class DeviceMedia(val uri: Uri, val name: String, val mime: String, val category: String, val size: Long?, val modified: Long?, val folder: String? = null)
@@ -281,6 +289,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     val glassState = remember { if (supportsArm64LiquidGlass()) dev.chrisbanes.haze.HazeState() else null }
     val snackbar = remember { SnackbarHostState() }
     var page by remember { mutableStateOf(Page.HOME) }
+    var primarySlideDirection by remember { mutableIntStateOf(0) }
     var customPhotoUri by remember { mutableStateOf(context.getSharedPreferences("metavault_ui", Context.MODE_PRIVATE).getString("background_photo", null)) }
     val previewThemes = AppearanceState.current.preview
     val homeScrollState = rememberScrollState()
@@ -310,6 +319,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     // Quick Clean: pick any file and go straight to the Copy ready screen. Back from it returns to Home.
     var quickFlow by remember { mutableStateOf(false) }
     var preparedFrom by remember { mutableStateOf(Page.REMOVE) }
+    var saveTitle by remember { mutableStateOf("Metadata Removed") }
     var pendingPage by rememberSaveable { mutableStateOf(Page.VIEW) }
     var browseForMetadata by rememberSaveable { mutableStateOf(false) }
     var expectedEdits by remember { mutableStateOf(emptyMap<String, String>()) }
@@ -332,11 +342,16 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     var requestedCategory by remember { mutableStateOf<Page?>(null) }
     var confirmOverwrite by remember { mutableStateOf(false) }
     val retryOverwrite = remember { mutableStateOf<(() -> Unit)?>(null) }
-    var fields by remember { mutableStateOf<List<MetaField>?>(null) }
-    var inspecting by remember { mutableStateOf(false) }
-    var inspectError by remember { mutableStateOf<String?>(null) }
+    // All metadata entry points share one inspection, keyed by the selected document.
+    // A page change alone must never clear an already-successful inspection.
+    var inspectionState by remember { mutableStateOf(MetadataInspectionState()) }
+    val selectedDocument = selectedUri?.let { MetadataDocumentRef(it.toString(), fileName, mime) }
+    val currentInspection = inspectionState.forFile(selectedDocument)
+    val fields = currentInspection.fields
+    val inspecting = currentInspection.loading
+    val inspectError = currentInspection.error
+    val editAvailable = currentInspection.canEdit
     val editValues = remember { mutableStateMapOf<String, String>() }
-    var editAvailable by remember { mutableStateOf(false) }
     val hasLocationAccess = remember(reloadTick, metadataReloadTick) {
         Build.VERSION.SDK_INT < 29 || context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
     }
@@ -344,6 +359,46 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     val accessByPage = remember(reloadTick) { LibraryPages.associateWith { mediaAccess(context, it) } }
     val browserState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val kind = if (selectedUri != null) MetadataEngine.kindOf(fileName, mime) else MetadataEngine.Kind.UNSUPPORTED
+
+    // Main tabs share swipe/tap navigation; nested metadata and save screens never join the pager.
+    fun navigateMainTab(target: Page) {
+        if (busy || target !in SwipeTabPages || target == page) return
+        val oldIndex = SwipeTabPages.indexOf(page)
+        val newIndex = SwipeTabPages.indexOf(target)
+        primarySlideDirection = if (oldIndex < 0) 0 else if (newIndex > oldIndex) 1 else -1
+        browseForMetadata = false
+        page = target
+    }
+    LaunchedEffect(page) {
+        if (page !in SwipeTabPages) primarySlideDirection = 0
+    }
+    // Direction of the page change: tabs follow their order, nested pages go deeper or back.
+    val previousPage = remember { arrayOf(page) }
+    val transitionDirection = remember(page) {
+        val before = previousPage[0]
+        previousPage[0] = page
+        if (page in SwipeTabPages && before in SwipeTabPages) 0 else depthDirection(pageDepth(before), pageDepth(page))
+    }
+    val isRtl = androidx.compose.ui.platform.LocalLayoutDirection.current == LayoutDirection.Rtl
+    val mainPageSwipe = if (page in SwipeTabPages && !busy && !browseForMetadata) {
+        Modifier.pointerInput(page, isRtl) {
+            var dragged = 0f
+            detectHorizontalDragGestures(
+                onDragStart = { dragged = 0f },
+                onDragCancel = { dragged = 0f },
+                onDragEnd = {
+                    val index = SwipeTabPages.indexOf(page)
+                    val nextIndex = nextSwipeTabIndex(
+                        index, dragged, size.width.toFloat(), isRtl, SwipeTabPages.size
+                    )
+                    if (nextIndex != index) navigateMainTab(SwipeTabPages[nextIndex])
+                }
+            ) { change, delta ->
+                dragged += delta
+                change.consume()
+            }
+        }
+    } else Modifier
 
     fun say(message: String, saved: Boolean = false) {
         status = message
@@ -386,44 +441,54 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         libraryLoading = false
     }
 
-    // Keep the last inspection when navigating to Advanced Save and back.
-    // Batch/history refreshes must not restart a potentially expensive metadata read.
-    LaunchedEffect(selectedUri, fileName, mime, hasLocationAccess, metadataReloadTick) {
-        val uri = selectedUri
-        inspecting = uri != null
-        fields = null
-        inspectError = null
-        editValues.clear()
-        editAvailable = false
-        if (uri != null) {
-            try {
-                // Do not let a slow metadata reader or edit-capability probe hold the UI
-                // in an infinite loading state. A new selection cancels this inspection.
-                val result = kotlinx.coroutines.withTimeout(20_000L) {
-                    withContext(Dispatchers.IO) {
-                        val source = originalUri(context, uri)
-                        MetadataEngine.inspect(context, source, fileName, mime)
-                    }
+    // A single scan owns the metadata used by View, Edit, Remove and Save.
+    // Switching pages does not restart it; switching files or explicit retry does.
+    LaunchedEffect(selectedDocument, hasLocationAccess, metadataReloadTick) {
+        val document = selectedDocument
+        if (document == null) {
+            inspectionState = MetadataInspectionState()
+            editValues.clear()
+            return@LaunchedEffect
+        }
+        val newFile = inspectionState.document != document
+        inspectionState = inspectionState.begin(document)
+        if (newFile) editValues.clear()
+
+        try {
+            val result = kotlinx.coroutines.withTimeout(20_000L) {
+                withContext(Dispatchers.IO) {
+                    MetadataEngine.inspect(context, originalUri(context, Uri.parse(document.uri)),
+                        document.name, document.mime)
                 }
-                fields = result
-                val supported = MetadataEngine.EDITABLE_IMAGE_TAGS.keys +
-                    MetadataEngine.editableFields(MetadataEngine.kindOf(fileName, mime))
-                result.forEach { f -> if (f.key in supported) editValues[f.key] = f.value }
-                // Capability detection must not block metadata display.
-                editAvailable = kotlinx.coroutines.withTimeoutOrNull(5_000L) {
+            }
+            // Image edit capability is immediate; format-dependent probes are bounded.
+            // The metadata remains available for inspection even if editing is unsupported.
+            val editable = if (MetadataEngine.kindOf(document.name, document.mime) == MetadataEngine.Kind.IMAGE) {
+                true
+            } else {
+                kotlinx.coroutines.withTimeoutOrNull(5_000L) {
                     withContext(Dispatchers.IO) {
-                        MetadataEngine.canEdit(context, originalUri(context, uri), fileName, mime)
+                        MetadataEngine.canEdit(context, originalUri(context, Uri.parse(document.uri)),
+                            document.name, document.mime)
                     }
                 } ?: false
-            } catch (cancelled: kotlinx.coroutines.TimeoutCancellationException) {
-                inspectError = "Metadata reading timed out. Try another file or reopen this file."
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                inspectError = "Could not read metadata: ${error.message ?: "Unknown error"}"
-            } finally {
-                inspecting = false
             }
+            inspectionState = inspectionState.complete(document, result, editable)
+            // Obsolete scans must never update the editor fields of a newer file.
+            if (inspectionState.document == document) {
+                val editableKeys = MetadataEngine.EDITABLE_IMAGE_TAGS.keys +
+                    MetadataEngine.editableFields(MetadataEngine.kindOf(document.name, document.mime))
+                editValues.clear()
+                result.forEach { field ->
+                    if (field.key in editableKeys) editValues[field.key] = field.value
+                }
+            }
+        } catch (cancelled: kotlinx.coroutines.TimeoutCancellationException) {
+            inspectionState = inspectionState.fail(document, "Metadata reading timed out. Try another file or retry the scan.")
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            inspectionState = inspectionState.fail(document, "Could not read metadata: ${error.message ?: "Unknown error"}")
         }
     }
 
@@ -457,6 +522,8 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
             }.onFailure {
                 runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             }
+            // Re-picking the same URI must still re-read it if its contents changed.
+            if (selectedUri == uri) metadataReloadTick++
             selectedUri = uri
             fileName = "No file selected"
             runCatching {
@@ -516,6 +583,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         if (destination == Page.REMOVE) removeFrom = page
         if (destination == Page.EDIT) editFrom = page
         quickFlow = false
+        if (selectedUri == item.uri && fileName == item.name && mime == item.mime) metadataReloadTick++
         selectedUri = item.uri
         fileName = item.name
         mime = item.mime
@@ -668,6 +736,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                 outBase = fileName.substringBeforeLast('.', fileName) + if (edit) "-edited" else "-clean"
                 outExt = sourceFormat
                 lastAction = if (edit) "Edited copy saved" else "Clean copy saved"
+                saveTitle = if (edit) "Metadata Edited" else "Metadata Removed"
                 status = result.note
                 preparedFrom = if (quickFlow) Page.HOME else page
                 page = Page.SAVE
@@ -754,12 +823,17 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                     }
                 },
                 bottomBar = {
-                    StableGlassBottomBar(page = page, enabled = !busy, onPageSelected = { if (!busy) { browseForMetadata = false; page = it } })
+                    StableGlassBottomBar(page = page, enabled = !busy, onPageSelected = { navigateMainTab(it) })
                 }
             ) { padding ->
                 AuroraContentFrame(padding) {
                     Header(home = page == Page.HOME)
-                    AuroraPageMotion(page, Modifier.weight(1f).fillMaxWidth()) {
+                    AuroraPageMotion(
+                        page, Modifier.weight(1f).fillMaxWidth().then(mainPageSwipe),
+                        slideDirection = (if (page in SwipeTabPages && primarySlideDirection != 0) primarySlideDirection
+                            else transitionDirection) * (if (isRtl) -1 else 1),
+                        soft = page !in SwipeTabPages
+                    ) {
                         if (page == Page.BROWSE) {
                             browserState.SaveableStateProvider("browse") {
                                 val requests = listOf(Page.PHOTOS, Page.VIDEOS, Page.AUDIO).filter {
@@ -776,6 +850,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                     onPick = {
                                         if (!browseForMetadata) pendingPage = Page.VIEW
                                         if (pendingPage == Page.REMOVE) removeFrom = Page.BROWSE
+                                        if (pendingPage == Page.EDIT) editFrom = Page.BROWSE
                                         quickFlow = false
                                         picker.launch(arrayOf("*/*"))
                                     }, onFile = ::openMedia)
@@ -811,7 +886,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                         onResize = { fileTools.open(null) },
                                         media = deviceMedia, loading = libraryLoading,
                                         recent = (fileTools.history + history).sortedByDescending { it.recordedAt },
-                                        reloadTick = reloadTick, onCategory = { page = it }, onHistory = { page = Page.HISTORY },
+                                        reloadTick = reloadTick, onCategory = { page = it }, onHistory = { navigateMainTab(Page.HISTORY) },
                                         onInspect = {
                                             if (!busy) {
                                                 browseForMetadata = true
@@ -828,21 +903,43 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                                 originPage = Page.HOME
                                                 page = Page.BROWSE
                                             }
-                                        }, onEdit = { enter(Page.EDIT) },
-                                        onBrowse = { browseForMetadata = false; page = Page.BROWSE },
+                                        }, onEdit = {
+                                            if (!busy) {
+                                                // Home metadata tools must always use the in-app browser,
+                                                // even when a file from an earlier session is still selected.
+                                                browseForMetadata = true
+                                                pendingPage = Page.EDIT
+                                                editFrom = Page.HOME
+                                                originPage = Page.HOME
+                                                quickFlow = false
+                                                page = Page.BROWSE
+                                            }
+                                        },
+                                        onBrowse = { navigateMainTab(Page.BROWSE) },
                                         onResumeFile = { enter(Page.VIEW) }
                                     )
                                     Page.CLEANER -> CleanerDashboard(
                                         name = selectedUri?.let { fileName }, mime = mime,
                                         group = cleanerGroup, onGroup = { cleanerGroup = it },
                                         onAction = { group, action ->
-                                            val target = when (action) {
-                                                BrowserAction.Edit -> Page.EDIT
-                                                BrowserAction.Remove -> Page.REMOVE
-                                                else -> Page.VIEW
+                                            if (action == BrowserAction.Edit) {
+                                                // Match Home Edit: choose a file explicitly in the in-app
+                                                // browser rather than editing an unrelated previous file.
+                                                if (!busy) {
+                                                    browseForMetadata = true
+                                                    pendingPage = Page.EDIT
+                                                    editFrom = Page.CLEANER
+                                                    originPage = Page.CLEANER
+                                                    quickFlow = false
+                                                    page = Page.BROWSE
+                                                }
+                                            } else {
+                                                val target = if (action == BrowserAction.Remove) Page.REMOVE else Page.VIEW
+                                                val supported = action == BrowserAction.View ||
+                                                    BatchFormat.resolve(fileName, mime) != null
+                                                enter(target, pick = !supported || !group.includes(fileName, mime),
+                                                    types = group.typesFor(action))
                                             }
-                                            val supported = action == BrowserAction.View || BatchFormat.resolve(fileName, mime) != null
-                                            enter(target, pick = !supported || !group.includes(fileName, mime), types = group.typesFor(action))
                                         },
                                         onConvert = { fileTools.open(selectedUri?.takeIf { family(fileName, mime) != FileFamily.OTHER }, converter = true) },
                                         onBatch = { batch.visible = true }, queueTotal = batch.selected.size,
@@ -857,13 +954,25 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                                 Page.EDIT -> editFrom
                                                 else -> originPage
                                             }
-                                        }) { Text("Back") }
-                                        if (page == Page.VIEW) {
-                                            MetadataInspectorTitle()
-                                        } else {
-                                            Text(page.label, style = MaterialTheme.typography.headlineMedium, color = TextMain)
-                                            MetadataFileInfo(uri, fileName, mime)
+                                        }) {
+                                            Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Back")
                                         }
+                                        MetadataInspectorTitle(
+                                            when (page) {
+                                                Page.VIEW -> "Metadata Inspector"
+                                                Page.SAVE -> saveTitle
+                                                else -> page.label
+                                            },
+                                            when (page) {
+                                                Page.VIEW -> Icons.Default.Search
+                                                Page.REMOVE -> Icons.Default.CleaningServices
+                                                Page.EDIT -> Icons.Default.Edit
+                                                else -> if (saveTitle == "Metadata Edited") Icons.Default.Edit else Icons.Default.CleaningServices
+                                            },
+                                            done = page == Page.SAVE)
+                                        if (page != Page.VIEW) MetadataFileInfo(uri, fileName, mime)
                                         if (metadataJob != null) {
                                             AuroraLoadingLabel("Preparing a copy…")
                                             AuroraTextButton(onClick = { metadataJob?.cancel() }) { Text("Cancel preparation") }
@@ -897,21 +1006,23 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                                             .background(Brush.horizontalGradient(listOf(
                                                                 androidx.compose.ui.graphics.lerp(Accent, Color.Black, 0.22f),
                                                                 androidx.compose.ui.graphics.lerp(AccentSoft, Color.Black, 0.38f)))),
+                                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                                         colors = ButtonDefaults.buttonColors(
                                                             containerColor = Color.Transparent,
                                                             disabledContainerColor = Surface2,
                                                             contentColor = TextMain,
                                                             disabledContentColor = Muted)) {
-                                                        Icon(Icons.Default.Edit, null)
+                                                        Icon(Icons.Default.Edit, null, Modifier.size(18.dp))
                                                         Spacer(Modifier.width(6.dp))
-                                                        Text("Edit Metadata", maxLines = 2, style = MaterialTheme.typography.labelMedium)
+                                                        Text("Edit Metadata", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge)
                                                     }
                                                     Button(onClick = { enter(Page.REMOVE) },
                                                         enabled = supported && !busy && !inspecting && inspectError == null,
+                                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                                         modifier = Modifier.weight(1f).heightIn(min = AuroraLayout.actionHeight)) {
-                                                        Icon(Icons.Default.CleaningServices, null)
+                                                        Icon(Icons.Default.CleaningServices, null, Modifier.size(18.dp))
                                                         Spacer(Modifier.width(6.dp))
-                                                        Text("Remove Metadata")
+                                                        Text("Remove Metadata", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge)
                                                     }
                                                 }
                                             }
@@ -924,10 +1035,22 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                                     enabled = supported && !busy && !inspecting && inspectError == null)
                                             }
                                             Page.EDIT -> {
-                                                MetadataEditor(kind, editAvailable, fields, editValues, busy)
-                                                Text(status, color = Muted)
+                                                // Never show a blank editor when inspection has not produced fields.
+                                                // The shared inspector worker will populate fields when ready.
+                                                if (!inspecting && fields == null) {
+                                                    AuroraGlassCard {
+                                                        Text("Metadata could not be loaded for editing.", color = Warn)
+                                                        AuroraTextButton(enabled = !busy, onClick = { metadataReloadTick++ }) {
+                                                            Text("Retry metadata scan")
+                                                        }
+                                                    }
+                                                } else if (!inspecting && inspectError == null) {
+                                                    MetadataEditor(kind, editAvailable, fields, editValues, busy)
+                                                }
+                                                if (status.isNotBlank()) Text(status, color = Muted)
                                                 AuroraGlassButton("Save Changes", Icons.Default.Save, { prepareMetadata(true) },
-                                                    enabled = editAvailable && !busy && !inspecting && changedMetadata(fields.orEmpty(), editValues).isNotEmpty())
+                                                    enabled = editAvailable && !busy && !inspecting && inspectError == null &&
+                                                        fields != null && changedMetadata(fields.orEmpty(), editValues).isNotEmpty())
                                             }
                                             Page.SAVE -> {
                                                 Text(status, color = Muted)

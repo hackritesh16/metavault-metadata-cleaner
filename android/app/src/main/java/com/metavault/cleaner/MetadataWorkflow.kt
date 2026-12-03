@@ -7,16 +7,28 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.ui.Alignment
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -75,20 +87,20 @@ internal fun MetadataFileInfo(uri: Uri, name: String, mime: String) {
     }
     val preview = rememberPreview(uri, family(name, mime), mime)
     AuroraGlassCard {
-        Text(
-            text = name,
-            style = MaterialTheme.typography.titleMedium,
-            color = TextMain,
-            softWrap = true
-        )
-        Text("${mime.ifBlank { "Unknown type" }} · ${bytes?.let(::sizeText) ?: "Size unavailable"}", color = Muted)
-        preview?.bitmap?.let {
-            Image(
-                bitmap = it.asImageBitmap(),
-                contentDescription = "File preview",
-                modifier = Modifier.fillMaxWidth().heightIn(min = 220.dp, max = 340.dp),
-                contentScale = androidx.compose.ui.layout.ContentScale.Fit
-            )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(text = name, style = MaterialTheme.typography.titleMedium, color = TextMain, softWrap = true)
+                Text("${mime.ifBlank { "Unknown type" }} · ${bytes?.let(::sizeText) ?: "Size unavailable"}", color = Muted)
+            }
+            preview?.bitmap?.let {
+                Image(
+                    bitmap = it.asImageBitmap(),
+                    contentDescription = "File preview",
+                    modifier = Modifier.size(width = 132.dp, height = 176.dp).clip(RoundedCornerShape(12.dp))
+                        .background(Color.Black.copy(alpha = 0.25f)),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit
+                )
+            }
         }
         preview?.text?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall) }
     }
@@ -175,43 +187,37 @@ internal fun MetadataRemovalSummary(kind: MetadataEngine.Kind, fields: List<Meta
         } else {
             Text("No metadata fields were detected in this file.", color = Muted)
         }
-        Text("Cleaning removes only metadata supported by this format. Review the prepared copy in Advanced Save.", color = Muted)
+        Text("Cleaning removes only metadata supported by this format. Review the prepared copy on the save screen.", color = Muted)
     }
 }
+/** All detected metadata stays visible in its original block; only supported fields are editable. */
 @Composable
-internal fun MetadataEditor(kind: MetadataEngine.Kind, editable: Boolean, fields: List<MetaField>?, values: MutableMap<String, String>, busy: Boolean) {
+internal fun MetadataEditor(
+    kind: MetadataEngine.Kind,
+    editable: Boolean,
+    fields: List<MetaField>?,
+    values: MutableMap<String, String>,
+    busy: Boolean
+) {
     if (fields == null) return
+
     val editableKeys: Set<String> = if (kind == MetadataEngine.Kind.IMAGE)
         MetadataEngine.EDITABLE_IMAGE_TAGS.keys else MetadataEngine.editableFields(kind).toSet()
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-    val groups = remember(kind, fields, editableKeys) {
-        val existing = fields.filter { it.key !in editableKeys }
-        groupMetadata(kind, existing)
-    }
+    // Preserve every inspected field, including editable fields, under the same
+    // category as View Metadata. Do not silently hide editable fields from groups.
+    val groups = remember(kind, fields) { groupMetadata(kind, fields) }
+    val existingKeys = remember(fields) { fields.map { it.key }.toSet() }
+    val addableKeys = editableKeys.filterNot { it in existingKeys }
 
-    if (editable && editableKeys.isNotEmpty()) {
-        var editorsOpen by rememberSaveable(kind) { mutableStateOf(false) }
-        AuroraGlassCard {
-            AuroraTextButton(onClick = { editorsOpen = !editorsOpen }) {
-                Text("Editable metadata (${editableKeys.size}) · " + if (editorsOpen) "Show less" else "Show more")
-            }
-            if (editorsOpen) editableKeys.forEach { label ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    OutlinedTextField(value = values[label].orEmpty(), onValueChange = { values[label] = it },
-                        label = { Text(label) }, enabled = !busy, singleLine = false,
-                        modifier = Modifier.weight(1f))
-                    IconButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(values[label].orEmpty())) }) {
-                        Icon(androidx.compose.material.icons.Icons.Default.ContentCopy,
-                            contentDescription = "Copy $label", tint = AccentSoft)
-                    }
-                }
-            }
-        }
-    } else {
+    if (!editable) {
         Text("Editing is unavailable for this file. You can still inspect and copy its metadata.", color = Muted)
     }
+    if (fields.isEmpty()) {
+        Text("No embedded metadata detected.", color = Muted)
+    }
 
-    if (groups.isEmpty() && fields.isEmpty()) Text("No metadata detected.", color = Muted)
+    // The Edit screen starts collapsed, unlike View Metadata, which starts expanded.
     groups.forEach { (title, group) ->
         var expanded by rememberSaveable(kind, title) { mutableStateOf(false) }
         AuroraGlassCard {
@@ -219,18 +225,59 @@ internal fun MetadataEditor(kind: MetadataEngine.Kind, editable: Boolean, fields
                 Text("$title (${group.size}) · " + if (expanded) "Show less" else "Show more")
             }
             if (expanded) group.forEachIndexed { index, field ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text(field.key, color = Muted, style = MaterialTheme.typography.labelMedium)
-                        Text(field.value, color = TextMain, style = TechnicalLabel, softWrap = true)
+                val supportsEditing = editable && field.key in editableKeys
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (supportsEditing) {
+                        OutlinedTextField(
+                            value = values[field.key] ?: field.value,
+                            onValueChange = { values[field.key] = it },
+                            label = { Text(field.key) },
+                            enabled = !busy,
+                            modifier = Modifier.weight(1f)
+                        )
+                    } else {
+                        Column(Modifier.weight(1f)) {
+                            Text(field.key, color = Muted, style = MaterialTheme.typography.labelMedium)
+                            Text(field.value, color = TextMain, style = TechnicalLabel, softWrap = true)
+                        }
                     }
-                    IconButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(field.value)) }) {
-                        Icon(androidx.compose.material.icons.Icons.Default.ContentCopy,
-                            contentDescription = "Copy ${field.key}", tint = AccentSoft)
+                    IconButton(onClick = {
+                        val text = if (supportsEditing) values[field.key] ?: field.value else field.value
+                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
+                    }) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy ${field.key}", tint = AccentSoft)
                     }
                 }
                 if (index != group.lastIndex) HorizontalDivider(color = Muted.copy(alpha = 0.18f))
+            }
+        }
+    }
+
+    // Supported tags absent from the original file can be added without
+    // inventing an editor for unsupported EXIF, XMP or C2PA fields.
+    if (editable && addableKeys.isNotEmpty()) {
+        var expanded by rememberSaveable(kind, "add-editable") { mutableStateOf(false) }
+        AuroraGlassCard {
+            AuroraTextButton(onClick = { expanded = !expanded }) {
+                Text("Add editable fields (${addableKeys.size}) · " + if (expanded) "Show less" else "Show more")
+            }
+            if (expanded) addableKeys.forEach { label ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = values[label].orEmpty(),
+                        onValueChange = { values[label] = it },
+                        label = { Text(label) },
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(values[label].orEmpty())) }) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy $label", tint = AccentSoft)
+                    }
+                }
             }
         }
     }
@@ -257,26 +304,58 @@ private fun metadataExtensionOrType(name: String, mime: String): String =
     name.substringAfterLast('.', "").takeIf { it.isNotBlank() }?.uppercase(java.util.Locale.ROOT)
         ?: mime.ifBlank { "Unknown format" }
 
-/** Theme-reactive inspector title with a soft glowing gradient underline. */
+/** Premium page heading: gradient icon tile, white lead word, theme-gradient last word, glowing swoosh. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun MetadataInspectorTitle() {
-    val start = AccentSoft
-    val end = Accent
-    Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Metadata Inspector",
-            style = MaterialTheme.typography.headlineMedium.merge(
-                TextStyle(brush = Brush.horizontalGradient(listOf(start, end)),
-                    fontWeight = FontWeight.Bold)),
-            maxLines = 1)
-        Canvas(Modifier.fillMaxWidth(0.64f).height(12.dp)) {
-            val from = androidx.compose.ui.geometry.Offset(0f, size.height / 2f)
-            val to = androidx.compose.ui.geometry.Offset(size.width, size.height / 2f)
-            drawLine(Brush.horizontalGradient(listOf(start.copy(alpha = 0.0f),
-                start.copy(alpha = 0.28f), end.copy(alpha = 0.0f))),
-                start = from, end = to, strokeWidth = size.height)
-            drawLine(Brush.horizontalGradient(listOf(start, end.copy(alpha = 0.0f))),
-                start = from, end = to, strokeWidth = 2.dp.toPx())
+internal fun MetadataInspectorTitle(text: String, icon: ImageVector, done: Boolean = false) {
+    val from = AccentSoft
+    val to = Accent
+    val lead = text.substringBefore(' ')
+    val rest = text.substringAfter(' ', "")
+    val face = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold,
+        fontStyle = FontStyle.Italic, fontSize = 32.sp, lineHeight = 38.sp)
+    Column(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(52.dp)) {
+                Box(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp))
+                    .background(Brush.linearGradient(listOf(to, from)))
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(16.dp)),
+                    contentAlignment = Alignment.Center) {
+                    Icon(icon, null, tint = Color.White, modifier = Modifier.size(26.dp))
+                }
+                if (done) Box(Modifier.align(Alignment.BottomEnd).offset(6.dp, 6.dp).size(22.dp)
+                    .clip(CircleShape).background(Clean).border(1.5.dp, Bg, CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (rest.isEmpty()) "" else lead, style = face, color = TextMain)
+                Text(if (rest.isEmpty()) lead else rest,
+                    style = face.merge(TextStyle(
+                        brush = Brush.horizontalGradient(listOf(from, to)),
+                        shadow = Shadow(color = from.copy(alpha = 0.6f), offset = Offset(0f, 4f), blurRadius = 22f))))
+            }
+        }
+        Canvas(Modifier.fillMaxWidth().height(34.dp).padding(top = 6.dp)) {
+            val w = size.width
+            val h = size.height
+            val path = Path().apply {
+                moveTo(0f, h * 0.82f)
+                lineTo(w * 0.58f, h * 0.82f)
+                cubicTo(w * 0.8f, h * 0.82f, w * 0.9f, h * 0.5f, w * 0.96f, h * 0.14f)
+            }
+            val line = Brush.horizontalGradient(listOf(from, to, to.copy(alpha = 0.0f)), 0f, w)
+            drawPath(path, line, alpha = 0.28f, style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round))
+            drawPath(path, line, style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round))
+            val c = Offset(w * 0.96f, h * 0.14f)
+            val r = 7.dp.toPx()
+            val star = Path().apply {
+                moveTo(c.x, c.y - r); quadraticBezierTo(c.x, c.y, c.x + r, c.y)
+                quadraticBezierTo(c.x, c.y, c.x, c.y + r); quadraticBezierTo(c.x, c.y, c.x - r, c.y)
+                quadraticBezierTo(c.x, c.y, c.x, c.y - r); close()
+            }
+            drawPath(star, Color.White.copy(alpha = 0.95f))
         }
     }
 }
