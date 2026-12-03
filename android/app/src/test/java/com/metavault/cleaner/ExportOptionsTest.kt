@@ -7,6 +7,52 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 
 class ExportOptionsTest {
+    @Test fun largeFileBackedSaveCopiesAndVerifiesWithoutVideoSizedArrays() {
+        val original = File.createTempFile("large-mp4-source-", ".mp4")
+        val output = File.createTempFile("large-mp4-saved-", ".mp4")
+        try {
+            original.writeBytes(ByteArray(2 * 1024 * 1024) { (it % 251).toByte() })
+            writeVerifiedFile(
+                original,
+                openWriter = { output.outputStream() },
+                openReader = { output.inputStream() },
+                deleteNew = { output.delete() }
+            )
+            assertEquals(original.length(), output.length())
+            verifySavedFile(original) { output.inputStream() }
+        } finally {
+            original.delete()
+            output.delete()
+        }
+    }
+
+    @Test fun corruptFileBackedSaveIsRejectedAndPartialFileDeleted() {
+        val original = File.createTempFile("large-mp4-source-", ".mp4")
+        val output = File.createTempFile("large-mp4-corrupt-", ".mp4")
+        try {
+            original.writeBytes(ByteArray(32768) { (it % 127).toByte() })
+            assertThrows(IllegalStateException::class.java) {
+                writeVerifiedFile(original,
+                    openWriter = {
+                        object : java.io.FileOutputStream(output) {
+                            override fun close() {
+                                super.close()
+                                output.appendBytes(byteArrayOf(88))
+                            }
+                        }
+                    },
+                    openReader = { output.inputStream() },
+                    deleteNew = { output.delete() }
+                )
+            }
+            assertFalse("A failed verification must delete the partial copy", output.exists())
+            assertEquals(32768L, original.length())
+        } finally {
+            original.delete()
+            output.delete()
+        }
+    }
+
     @Test fun suffixIsIdempotentAndKeepsEditedStem() {
         for (stem in listOf("photo", "image", "document", "trip.day", "मेरा फोटो")) {
             assertEquals("${stem}_clean", cleanStem(stem))

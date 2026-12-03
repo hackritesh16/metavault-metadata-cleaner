@@ -139,7 +139,7 @@ internal fun CleanerDashboard(
                 Text(format, style = MaterialTheme.typography.labelLarge, color = Clean)
                 Text(details, color = TextMain, style = MaterialTheme.typography.bodySmall)
             }
-            Text("Metadata operations support up to 64 MB, with a lower safe limit for batch work on some devices. Media conversion accepts up to 512 MB and checks available storage.", color = Muted, style = MaterialTheme.typography.bodySmall)
+            Text("Most metadata tools and batch operations have a 64 MB limit. Single-file MP4 metadata removal supports up to 512 MB via disk-backed stream copy, depending on available storage. Video/audio are not re-encoded; stream-level metadata may remain. Media conversion accepts up to 512 MB.", color = Muted, style = MaterialTheme.typography.bodySmall)
         }
     }
 }

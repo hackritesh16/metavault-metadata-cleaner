@@ -47,6 +47,25 @@ Android emulator/device tests are **manual only**: open GitHub Actions →
 and selected format tests on an API 29 emulator; no emulator starts automatically
 on routine pushes.
 
+## Large MP4 metadata removal
+
+Single-file **Remove Metadata** supports MP4 inputs up to **512 MiB** when the
+content provider reports the file size, supported video/audio tracks can be
+stream-copied, and temporary storage has enough room for input plus output.
+Files up to 64 MiB continue using the original in-memory editor/cleaner.
+Larger videos are streamed through private temporary files and remuxed with
+FFmpeg (`-c copy`, no video/audio re-encoding). The output's streams,
+duration and removable container tags are checked before it is offered to
+Advanced Save. Use **Save as new file in folder**; original overwrite is
+disabled for large MP4s and the source file is never modified.
+
+For large MP4s, file save and read-back verification use streaming SHA-256
+instead of loading the video into RAM. This only cleans supported container
+metadata; stream-level, timed and embedded metadata may remain. Files
+containing unsupported streams, invalid MP4s or insufficient temporary
+storage fail safely without producing a cleaned copy. Batch MP4 cleaning
+remains limited by the existing 64 MiB memory budget.
+
 ## Target-size image exports
 
 In Resize & Compress, choose an image format and a per-file KB or MB target. The app measures each encoding and keeps the highest tested quality that fits the chosen dimensions. For PNG, encoding is lossless at those dimensions. Enable **Allow smaller image dimensions to meet target** to let the app reduce pixel count if necessary. The review shows the actual dimensions and byte size, including results above target. AVIF export requires Android 14 or newer and a compatible device encoder.

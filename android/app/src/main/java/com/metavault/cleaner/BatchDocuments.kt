@@ -12,6 +12,9 @@ import android.provider.DocumentsContract.Document
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import java.security.MessageDigest
 
 internal fun displayName(context: Context, uri: Uri): String? =
     context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
@@ -137,6 +140,35 @@ internal class ExportFolder(private val context: Context, private val tree: Uri?
         }
         return name
     }
+
+    /** Large MP4s stay file-backed throughout Advanced Save; never allocate video-sized arrays. */
+    fun newCopyFromFile(source: File, name: String, mime: String, sources: Set<Pair<String?, String>>): String {
+        val folder = requireNotNull(tree) { "Choose a folder to save a large video." }
+        val parent = DocumentsContract.buildDocumentUriUsingTree(folder, DocumentsContract.getTreeDocumentId(folder))
+        val uri = DocumentsContract.createDocument(resolver, parent, mime, name)
+            ?: error("Could not create the new video")
+        fun deleteNew() = DocumentsContract.deleteDocument(resolver, uri)
+        var writing = false
+        try {
+            check(documentKey(uri) !in sources) { "Provider returned the selected original" }
+            if (displayName(context, uri) != name) throw NameUnavailable()
+            writing = true
+            writeVerifiedFile(
+                source,
+                openWriter = { resolver.openOutputStream(uri, "w") ?: error("Cannot write video") },
+                openReader = { resolver.openInputStream(uri) ?: error("Cannot verify saved video") },
+                deleteNew = ::deleteNew
+            )
+        } catch (e: Exception) {
+            // writeVerifiedFile already deletes partial writes; before writing, clean up here.
+            if (!writing && !runCatching { deleteNew() }.getOrDefault(false)) {
+                throw IllegalStateException("Could not delete the incomplete destination file.", e)
+            }
+            throw e
+        }
+        return name
+    }
+
 }
 
 internal class SelectedSources(private val context: Context, uris: Collection<Uri>) {
@@ -178,4 +210,61 @@ internal suspend fun saveCopy(
             if (tree != null) retainWriteGrant(context, tree)
             replaceVerified(context, it.uri, it.name, bytes, verify)
         })
+}
+
+
+/** Save a large video to a chosen folder. Existing files and the original are never overwritten. */
+internal suspend fun saveCopyFromFile(
+    context: Context, tree: Uri?, file: File, stem: String, ext: String, mime: String,
+    sources: SelectedSources, decide: suspend (NameClash) -> CollisionChoice
+): String? {
+    require(file.isFile && file.length() > 0L) { "The prepared video is no longer available." }
+    require(ext.equals("mp4", ignoreCase = true)) { "File-backed output is only supported for MP4." }
+    require(tree != null) { "Choose a folder for the cleaned video." }
+    val folder = ExportFolder(context, tree)
+    return exportNamed(stem, ext, folder::entries,
+        replaceable = { false },
+        decide = decide,
+        create = { folder.newCopyFromFile(file, it, mime, sources.keys) },
+        replace = { error("Large-video overwriting is disabled to protect the original.") }
+    )
+}
+
+/** Verify bytes on disk without loading a large video into RAM. */
+internal fun verifySavedFile(source: File, openReader: () -> InputStream) {
+    fun digest(read: InputStream): ByteArray {
+        val sha = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(64 * 1024)
+        read.use { stream ->
+            while (true) {
+                val n = stream.read(buffer)
+                if (n == -1) break
+                if (n > 0) sha.update(buffer, 0, n)
+            }
+        }
+        return sha.digest()
+    }
+    val originalHash = digest(source.inputStream())
+    val savedHash = digest(openReader())
+    check(MessageDigest.isEqual(originalHash, savedHash)) {
+        "Saved MP4 differs from the verified, cleaned video."
+    }
+}
+
+internal fun writeVerifiedFile(
+    source: File, openWriter: () -> OutputStream, openReader: () -> InputStream,
+    deleteNew: () -> Boolean
+) {
+    try {
+        source.inputStream().use { input ->
+            openWriter().use { output -> input.copyTo(output, 64 * 1024) }
+        }
+        verifySavedFile(source, openReader)
+    } catch (failure: Exception) {
+        if (!runCatching(deleteNew).getOrDefault(false)) {
+            throw IllegalStateException(
+                "Cannot verify or delete the partial video. Check the destination folder.", failure)
+        }
+        throw failure
+    }
 }

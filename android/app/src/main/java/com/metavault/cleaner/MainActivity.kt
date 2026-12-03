@@ -329,6 +329,12 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     var metadataJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var cleanerGroup by rememberSaveable { mutableStateOf(CleanerGroup.Visual) }
     var readyBytes by remember { mutableStateOf<ByteArray?>(null) }
+    // Videos larger than 64 MiB are prepared and saved from disk, never from a ByteArray.
+    var readyFile by remember { mutableStateOf<File?>(null) }
+    DisposableEffect(readyFile) {
+        val temporaryOutput = readyFile
+        onDispose { temporaryOutput?.delete() }
+    }
     var outBase by remember { mutableStateOf("metavault-clean") }
     var outExt by remember { mutableStateOf("jpg") }
     var lastAction by remember { mutableStateOf("Clean copy saved") }
@@ -519,6 +525,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
             mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
             if (fileName == "No file selected") fileName = uri.lastPathSegment?.substringAfterLast('/') ?: "Selected file"
             readyBytes = null
+            readyFile = null
             status = "File selected."
             if (page !in listOf(Page.VIEW, Page.EDIT, Page.REMOVE, Page.SAVE)) originPage = page
             page = if (browseForMetadata) pendingPage else Page.VIEW
@@ -543,6 +550,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         if (page !in listOf(Page.VIEW, Page.EDIT, Page.REMOVE, Page.SAVE)) originPage = page
         pendingPage = destination
         readyBytes = null
+            readyFile = null
         sourceFormatBytes = null
         expectedEdits = emptyMap()
         status = ""
@@ -577,6 +585,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         fileName = item.name
         mime = item.mime
         readyBytes = null
+            readyFile = null
         sourceFormatBytes = null
         expectedEdits = emptyMap()
         status = "File selected."
@@ -607,6 +616,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                     say("Done. The original was replaced. A backup is kept; restore it from History.", saved = true)
                     history = listOf(HistoryEntry(label, detail)) + history
                     readyBytes = null
+            readyFile = null
                     sourceFormatBytes = null
                     if (page == Page.SAVE) page = preparedFrom
                     thumbCache.evictAll()
@@ -633,6 +643,10 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     }
 
     fun startOverwrite() {
+        if (readyFile != null) {
+            say("For large videos, choose Save as new file. Your original is unchanged.")
+            return
+        }
         val uri = selectedUri
         val bytes = readyBytes
         if (uri == null || bytes == null) return
@@ -650,7 +664,9 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     }
 
     fun saveSingleCopy(tree: Uri?) {
-        val bytes = readyBytes ?: return
+        val bytes = readyBytes
+        val file = readyFile
+        if (bytes == null && file == null) return
         val source = selectedUri ?: return
         val stem = outBase
         val ext = outExt
@@ -660,13 +676,20 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         scope.launch {
             try {
                 val name = withContext(Dispatchers.IO) {
-                    saveCopy(context, tree, bytes, stem, ext, outputMime, SelectedSources(context, listOf(source)), batch::decide, ::verifyEdits)
+                    val selected = SelectedSources(context, listOf(source))
+                    if (file != null) {
+                        saveCopyFromFile(context, tree, file, stem, ext, outputMime, selected, batch::decide)
+                    } else {
+                        saveCopy(context, tree, requireNotNull(bytes), stem, ext, outputMime,
+                            selected, batch::decide, ::verifyEdits)
+                    }
                 }
                 if (name == null) say("Skipped. Your processed file is still ready.")
                 else {
                     say("Saved and verified $name.", saved = true)
                     history = listOf(HistoryEntry(name, lastAction)) + history
                     readyBytes = null
+            readyFile = null
                     sourceFormatBytes = null
                     page = preparedFrom
                 }
@@ -706,34 +729,51 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         val changes = if (edit) changedMetadata(fields.orEmpty(), editValues) else emptyMap()
         if (edit && (!editAvailable || changes.isEmpty())) return
         busy = true
+        readyFile = null
         status = if (edit) "Applying changes…" else "Preparing cleaned copy…"
         metadataJob = scope.launch {
+            var producedFile: File? = null
             try {
+                val largeVideo = !edit && kind == MetadataEngine.Kind.MP4 &&
+                    Mp4Metadata.inputSize(context, uri) > MetadataEngine.MAX_BYTES
                 val result = withContext(Dispatchers.IO) {
                     val input = originalUri(context, uri)
-                    when {
-                        !edit -> MetadataEngine.clean(context, input, fileName, mime) ?: error("MetaVault cannot clean this file type yet.")
-                        kind == MetadataEngine.Kind.IMAGE -> MetadataEngine.editImage(context, input,
-                            changes.mapKeys { MetadataEngine.EDITABLE_IMAGE_TAGS.getValue(it.key) })
-                        else -> MetadataEngine.edit(context, input, fileName, mime, changes)
+                    if (largeVideo) {
+                        producedFile = Mp4Metadata.cleanLarge(context, input).file
+                        null
+                    } else {
+                        when {
+                            !edit -> MetadataEngine.clean(context, input, fileName, mime)
+                                ?: error("MetaVault cannot clean this file type yet.")
+                            kind == MetadataEngine.Kind.IMAGE -> MetadataEngine.editImage(context, input,
+                                changes.mapKeys { MetadataEngine.EDITABLE_IMAGE_TAGS.getValue(it.key) })
+                            else -> MetadataEngine.edit(context, input, fileName, mime, changes)
+                        }
                     }
                 }
                 expectedEdits = changes
                 sourceFormat = metadataExtension(fileName, mime)
-                sourceFormatBytes = result.bytes
-                readyBytes = result.bytes
+                sourceFormatBytes = result?.bytes
+                readyBytes = result?.bytes
+                readyFile = producedFile
                 outBase = fileName.substringBeforeLast('.', fileName) + if (edit) "-edited" else "-clean"
                 outExt = sourceFormat
                 lastAction = if (edit) "Edited copy saved" else "Clean copy saved"
                 saveTitle = if (edit) "Metadata Edited" else "Metadata Removed"
-                status = result.note
+                status = if (producedFile != null) {
+                    "Large MP4 cleaned and stream-verified without re-encoding. " +
+                        "Save as a new file; your original video stays unchanged. " +
+                        "Stream-level metadata may remain."
+                } else result?.note.orEmpty()
                 preparedFrom = if (quickFlow) Page.HOME else page
                 page = Page.SAVE
             } catch (e: kotlinx.coroutines.CancellationException) {
+                if (readyFile != producedFile) producedFile?.delete()
                 status = "Metadata preparation cancelled."
                 if (quickFlow) { quickFlow = false; page = Page.HOME }
                 throw e
             } catch (e: Exception) {
+                if (readyFile != producedFile) producedFile?.delete()
                 status = e.localizedMessage ?: "Metadata processing failed."
                 if (quickFlow) { quickFlow = false; page = Page.HOME; say(status) }
             } finally { metadataJob = null; busy = false }
@@ -968,14 +1008,10 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                             pendingPage = page
                                             picker.launch(arrayOf("*/*"))
                                         }) { Text("Change file") }
-                                        val mp4WithinLimit = if (kind == MetadataEngine.Kind.MP4) {
-                                            remember(uri) {
-                                                runCatching {
-                                                    context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
-                                                        ?.let { it in 0..MetadataEngine.MAX_BYTES } ?: false
-                                                }.getOrDefault(false)
-                                            }
-                                        } else true
+                                        val mp4Size = if (kind == MetadataEngine.Kind.MP4)
+                                            remember(uri) { Mp4Metadata.inputSize(context, uri) } else 0L
+                                        val mp4WithinLimit = kind != MetadataEngine.Kind.MP4 ||
+                                            mp4Size in 1..Mp4Metadata.LARGE_FILE_LIMIT
                                         val supported = kind !in setOf(MetadataEngine.Kind.OTHER_MEDIA, MetadataEngine.Kind.UNSUPPORTED) && mp4WithinLimit
                                         if (inspecting && page != Page.SAVE) AuroraLoadingLabel("Reading metadata…")
                                         inspectError?.let { Text(it, color = Warn) }
@@ -1015,7 +1051,10 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                             }
                                             Page.REMOVE -> {
                                                 if (kind == MetadataEngine.Kind.MP4 && !mp4WithinLimit)
-                                                    Text("This video is over the 64 MB metadata-cleaning limit. You can view available video metadata, but removal is unavailable for this file.", color = Warn)
+                                                    Text("MP4 removal supports files up to 512 MB with a readable file size. This video cannot be safely processed.", color = Warn)
+                                                else if (kind == MetadataEngine.Kind.MP4 && mp4Size > MetadataEngine.MAX_BYTES)
+                                                    Text("Large MP4: removal copies the streams without re-encoding. " +
+                                                        "You will save a new file; the original stays untouched.", color = Muted)
                                                 if (!inspecting && inspectError == null) MetadataRemovalSummary(kind, fields.orEmpty())
                                                 if (status.isNotBlank()) Text(status, color = Muted)
                                                 AuroraGlassButton("Remove Metadata", Icons.Default.CleaningServices, { prepareMetadata(false) },
@@ -1052,7 +1091,9 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                             val origExt = sourceFormat.replace("jpeg", "jpg")
                                             ResultCard(
                                                 outBase = outBase, onOutBase = { outBase = it }, outExt = outExt,
-                                                canOverwrite = selectedUri != null && outExt.lowercase(Locale.ROOT).replace("jpeg", "jpg") == origExt,
+                                                canOverwrite = readyFile == null && selectedUri != null &&
+                                                    outExt.lowercase(Locale.ROOT).replace("jpeg", "jpg") == origExt,
+                                                overwriteHint = if (readyFile != null) "Large videos are saved as new files only. Original overwrite is disabled for safety." else null,
                                                 busy = busy, onSaveNew = { singleFolder.launch(null) },
                                                 onGallery = if (isImageExt(outExt) && Build.VERSION.SDK_INT >= 29) ({ saveSingleCopy(null) }) else null,
                                                 onOverwrite = { confirmOverwrite = true }
@@ -1329,6 +1370,7 @@ private fun LibraryPage(
 @Composable
 private fun ResultCard(
     outBase: String, onOutBase: (String) -> Unit, outExt: String, canOverwrite: Boolean,
+    overwriteHint: String? = null,
     busy: Boolean, onSaveNew: () -> Unit, onGallery: (() -> Unit)?, onOverwrite: () -> Unit
 ) {
     Column(
@@ -1365,7 +1407,7 @@ private fun ResultCard(
         }
         Text(
             if (canOverwrite) "Choose a folder to save a copy. For an existing name, choose Overwrite, Rename or Skip. Replacements are backed up in History."
-            else "Overwrite is unavailable because the output format differs from the original.",
+            else overwriteHint ?: "Overwrite is unavailable because the output format differs from the original.",
             color = Muted, style = MaterialTheme.typography.bodySmall
         )
     }

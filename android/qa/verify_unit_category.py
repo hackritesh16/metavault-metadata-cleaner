@@ -51,6 +51,25 @@ def navigation_contracts() -> None:
     print(f"PASS #294 Inspector/Edit source contracts: {len(checks)}", flush=True)
 
 
+def large_mp4_contracts() -> None:
+    base = Path(__file__).resolve().parents[1] / "app/src/main/java/com/metavault/cleaner"
+    main = (base / "MainActivity.kt").read_text(encoding="utf-8")
+    processor = (base / "Mp4Metadata.kt").read_text(encoding="utf-8")
+    exported = (base / "BatchDocuments.kt").read_text(encoding="utf-8")
+    checks = {
+        "Large MP4 uses file-backed remux": "Mp4Metadata.cleanLarge(context, input)" in main,
+        "Original overwrite disabled for large MP4": "canOverwrite = readyFile == null" in main,
+        "Large MP4 limit is bounded": "LARGE_FILE_LIMIT = 512L * 1024 * 1024" in processor,
+        "Remux copies encoded streams": '"-map", "0", "-c", "copy"' in processor,
+        "File-backed save is used": "saveCopyFromFile(context, tree, file" in main,
+        "Save reads back and verifies SHA-256": "verifySavedFile(source, openReader)" in exported,
+    }
+    missing = [name for name, ok in checks.items() if not ok]
+    if missing:
+        raise AssertionError("Large MP4 safe-copy contracts missing: " + ", ".join(missing))
+    print(f"PASS large MP4 source contracts: {len(checks)}", flush=True)
+
+
 def verify(category: str, folder: Path) -> None:
     required = REQUIRED[category]
     reports = sorted(folder.rglob("TEST-*.xml"))
@@ -77,6 +96,8 @@ def verify(category: str, folder: Path) -> None:
         raise AssertionError(f"Failed/skipped required tests: {failures}")
     if category == "navigation":
         navigation_contracts()
+    if category == "metadata":
+        large_mp4_contracts()
     total = sum(suites[name][0] for name in required)
     message = f"PASS {category}: {total} JVM tests in {len(required)} required classes"
     print(message, flush=True)

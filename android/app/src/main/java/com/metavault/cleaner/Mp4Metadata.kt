@@ -1,6 +1,12 @@
 package com.metavault.cleaner
 
 import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import com.antonkarpenko.ffmpegkit.FFmpegKit
 import com.antonkarpenko.ffmpegkit.FFprobeKit
 import com.antonkarpenko.ffmpegkit.ReturnCode
@@ -154,6 +160,116 @@ internal object Mp4Metadata {
                 out.delete()
             }
         }
+
+
+    /** Larger MP4s must never go through the in-memory ByteArray metadata pipeline. */
+    const val LARGE_FILE_LIMIT = 512L * 1024 * 1024
+
+    data class CleanedFile(val file: File, val removed: Int, val remaining: Int, val note: String)
+
+    /** Content URIs often have unknown AssetFileDescriptor lengths. Prefer OpenableColumns.SIZE. */
+    fun inputSize(context: Context, uri: Uri): Long {
+        val resolver = context.contentResolver
+        val reported = runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else -1L
+            } ?: -1L
+        }.getOrDefault(-1L)
+        if (reported > 0L) return reported
+        return runCatching { resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L }
+            .getOrDefault(-1L)
+    }
+
+    /**
+     * Disk-backed, cancellable metadata-only remux for MP4 files over 64 MiB.
+     * Only compatible streams are copied; the original URI is never modified.
+     * Caller owns the returned temporary file and must delete it when finished.
+     */
+    suspend fun cleanLarge(context: Context, uri: Uri): CleanedFile {
+        val advertised = inputSize(context, uri)
+        require(advertised in (MetadataEngine.MAX_BYTES + 1)..LARGE_FILE_LIMIT) {
+            "Large MP4 cleaning supports files above 64 MB and up to 512 MB."
+        }
+        val cache = context.cacheDir
+        // Input spool + output remux both need space; fail before touching the original.
+        check(cache.usableSpace > advertised * 2L + 64L * 1024 * 1024) {
+            "Insufficient temporary storage. Free space for two video copies and try again."
+        }
+        val input = File.createTempFile("metavault-large-source-", ".mp4", cache)
+        val output = File.createTempFile("metavault-large-clean-", ".mp4", cache)
+        var delivered = false
+        try {
+            val ctx = currentCoroutineContext()
+            val header = ByteArray(16)
+            var total = 0L
+            context.contentResolver.openInputStream(uri)?.use { reader ->
+                input.outputStream().buffered().use { writer ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        ctx.ensureActive()
+                        val count = reader.read(buffer)
+                        if (count == -1) break
+                        if (count == 0) continue
+                        if (total < header.size) {
+                            val prefix = minOf(count, header.size - total.toInt())
+                            System.arraycopy(buffer, 0, header, total.toInt(), prefix)
+                        }
+                        total += count
+                        check(total <= LARGE_FILE_LIMIT) { "MP4 exceeds the 512 MB safe processing limit." }
+                        writer.write(buffer, 0, count)
+                    }
+                }
+            } ?: error("Cannot read this MP4 file")
+            require(total == advertised) { "Video file changed while it was being read. Choose it again." }
+            require(looksLikeMp4(header)) { "Unsupported or invalid MP4 container." }
+            val before = probe(input, requireCopyable = true)
+            val args = arrayOf(
+                "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+                "-protocol_whitelist", "file", "-format_whitelist", "mov",
+                "-i", input.path, "-map", "0", "-c", "copy",
+                "-map_metadata", "-1", "-map_chapters", "-1",
+                "-f", "mp4", output.path
+            )
+            val finished = CountDownLatch(1)
+            val session = FFmpegKit.executeWithArgumentsAsync(args, { finished.countDown() })
+            try {
+                while (!finished.await(250, TimeUnit.MILLISECONDS)) {
+                    ctx.ensureActive()
+                    check(output.length() <= LARGE_FILE_LIMIT && cache.usableSpace > 24L * 1024 * 1024) {
+                        "MP4 output exceeds the safe limit or temporary storage ran out."
+                    }
+                }
+                ctx.ensureActive()
+            } finally {
+                if (finished.count != 0L) {
+                    FFmpegKit.cancel(session.sessionId)
+                    // Keep temporary input alive until the native writer has stopped.
+                    finished.await(10, TimeUnit.SECONDS)
+                }
+            }
+            require(ReturnCode.isSuccess(session.returnCode)) {
+                "MP4 stream-copy failed. Your original video remains unchanged."
+            }
+            check(output.length() in 1..LARGE_FILE_LIMIT) { "Output is empty or exceeds 512 MB." }
+            val after = probe(output, requireCopyable = true)
+            verifyTracks(before, after)
+            val originalTags = before.tags.filterKeys { it !in structural }
+            check(originalTags.keys.none { after.tags[it].orEmpty().isNotBlank() }) {
+                "MP4 metadata verification failed; some original container tags remain."
+            }
+            delivered = true
+            return CleanedFile(
+                file = output,
+                removed = originalTags.size,
+                remaining = after.tags.count { it.key !in structural },
+                note = "Verified MP4 container metadata removal. Video and audio were copied without re-encoding. " +
+                    "Stream-level or embedded metadata may still be present."
+            )
+        } finally {
+            input.delete()
+            if (!delivered) output.delete()
+        }
+    }
 
     fun edit(context: Context, bytes: ByteArray, edits: Map<String, String>): CleanResult {
         require(edits.isNotEmpty() && edits.keys.all { it in editable }) {
