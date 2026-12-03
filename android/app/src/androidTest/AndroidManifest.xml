@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <provider
+            android:name="com.metavault.cleaner.UnknownSizeFixtureProvider"
+            android:authorities="com.metavault.cleaner.test.pipe"
+            android:exported="true" />
+    </application>
+</manifest>

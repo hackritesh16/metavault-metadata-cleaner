@@ -327,6 +327,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     var sourceFormat by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var metadataJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var activeEditGroup by rememberSaveable { mutableStateOf<CleanerGroup?>(null) }
     var cleanerGroup by rememberSaveable { mutableStateOf(CleanerGroup.Visual) }
     var readyBytes by remember { mutableStateOf<ByteArray?>(null) }
     var outBase by remember { mutableStateOf("metavault-clean") }
@@ -378,6 +379,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         val newIndex = SwipeTabPages.indexOf(target)
         primarySlideDirection = if (oldIndex < 0) 0 else if (newIndex > oldIndex) 1 else -1
         browseForMetadata = false
+        activeEditGroup = null
         page = target
     }
     LaunchedEffect(page) {
@@ -419,13 +421,24 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         }
     }
 
+    fun editBack(): Page {
+        if (editFrom == Page.BROWSE && activeEditGroup != null) {
+            cleanerGroup = requireNotNull(activeEditGroup)
+            browseForMetadata = true
+            pendingPage = Page.EDIT
+            originPage = Page.CLEANER
+        }
+        return editFrom
+    }
+
     BackHandler(enabled = page != Page.HOME || busy) {
         if (busy) say("Please wait for the current file operation to finish.")
         else page = when (page) {
             Page.SAVE -> preparedFrom
             Page.REMOVE -> removeFrom
-            Page.EDIT -> editFrom
+            Page.EDIT -> editBack()
             Page.VIEW -> originPage
+            Page.BROWSE -> if (editPickerGroup != null) { browseForMetadata = false; Page.CLEANER } else Page.HOME
             in LibraryPages -> Page.BROWSE
             Page.ABOUT, Page.APPEARANCE -> Page.SETTINGS
             else -> Page.HOME
@@ -553,7 +566,9 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
             return true
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null && inspectDocument(uri, editPickerGroup)) {
+        val requestedGroup = if (page == Page.EDIT && pendingPage == Page.EDIT) activeEditGroup else editPickerGroup
+        if (uri != null && inspectDocument(uri, requestedGroup)) {
+            activeEditGroup = requestedGroup
             page = pendingPage
             browseForMetadata = false
         }
@@ -563,6 +578,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         quickFlow = false
         if (destination == Page.REMOVE) removeFrom = page
         if (destination == Page.EDIT) {
+            if (page != Page.CLEANER) activeEditGroup = null
             editFrom = page
             // Build #294: entering Edit from Inspector re-reads that selected file.
             if (page == Page.VIEW) metadataReloadTick++
@@ -589,6 +605,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
             } else fileTools.open(item.uri)
             return
         }
+        activeEditGroup = editPickerGroup
         val destination = when (action) {
             BrowserAction.Edit -> Page.EDIT
             BrowserAction.Remove -> Page.REMOVE
@@ -805,7 +822,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                     }) { Text("Continue") }
                 },
                 dismissButton = {
-                    AuroraTextButton(onClick = { requestedCategory = null; picker.launch(arrayOf("*/*")) }) { Text("Use file picker") }
+                    AuroraTextButton(onClick = { requestedCategory = null; picker.launch(editPickerGroup?.typesFor(BrowserAction.Edit) ?: arrayOf("*/*")) }) { Text("Use file picker") }
                 }
             )
         }
@@ -943,6 +960,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                         name = selectedUri?.let { fileName }, mime = mime,
                                         group = cleanerGroup, onGroup = { cleanerGroup = it },
                                         onAction = { group, action ->
+                                            activeEditGroup = group.takeIf { action == BrowserAction.Edit }
                                             if (action == BrowserAction.Edit && (selectedUri == null || !group.includes(fileName, mime))) {
                                                 // Match Home Edit: choose a file explicitly in the in-app
                                                 // browser rather than editing an unrelated previous file.
@@ -972,7 +990,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                             page = when (page) {
                                                 Page.SAVE -> preparedFrom
                                                 Page.REMOVE -> removeFrom
-                                                Page.EDIT -> editFrom
+                                                Page.EDIT -> editBack()
                                                 else -> originPage
                                             }
                                         }) {
@@ -1000,7 +1018,8 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                         }
                                         if (page != Page.SAVE) AuroraTextButton(enabled = !busy, onClick = {
                                             pendingPage = page
-                                            picker.launch(arrayOf("*/*"))
+                                            val types = if (page == Page.EDIT) activeEditGroup?.typesFor(BrowserAction.Edit) else null
+                                            picker.launch(types ?: arrayOf("*/*"))
                                         }) { Text("Change file") }
                                         val supported = kind !in setOf(MetadataEngine.Kind.OTHER_MEDIA, MetadataEngine.Kind.UNSUPPORTED) && !overLimit
                                         if (inspecting && page != Page.SAVE) AuroraLoadingLabel("Reading metadata…")

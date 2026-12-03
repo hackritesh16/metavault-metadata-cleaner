@@ -2,6 +2,8 @@
 from block_viewer_smoke import select
 from motion_smoke import PACKAGE, shell
 from xml.etree import ElementTree
+from pathlib import Path
+import subprocess
 
 
 def run():
@@ -12,12 +14,16 @@ def run():
     shell("am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
     select("Cleaner", tap=True)
     select("Metadata Cleaner & Editor")
+    report = Path("metadata-report")
+    report.mkdir(exist_ok=True)
+    (report / "cleaner-dashboard.png").write_bytes(subprocess.check_output(["adb", "exec-out", "screencap", "-p"]))
     select("Photo / Video", tap=True)
     select("Edit Metadata", tap=True, scroll=True)
     select("File Browser")
     select("Photo / Video")
     select("Images")
-    select("Cleaner", tap=True)
+    shell("input", "keyevent", "4")
+    select("Metadata Cleaner & Editor")
     select("View Metadata", tap=True, scroll=True)
     select("Show roots")
     shell("input", "keyevent", "4")
