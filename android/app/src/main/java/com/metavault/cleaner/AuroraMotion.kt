@@ -19,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -42,7 +43,9 @@ internal fun systemMotionEnabled(): Boolean {
 }
 
 @Composable
-internal fun AuroraPageMotion(page: Any, modifier: Modifier, slideDirection: Int = 0, content: @Composable () -> Unit) {
+internal fun AuroraPageMotion(
+    page: Any, modifier: Modifier, slideDirection: Int = 0, soft: Boolean = false, content: @Composable () -> Unit
+) {
     key(page) {
         val enabled = LocalMotionEnabled.current
         val entrance = remember { Animatable(if (enabled) 0f else 1f) }
@@ -54,10 +57,16 @@ internal fun AuroraPageMotion(page: Any, modifier: Modifier, slideDirection: Int
         val active = enabled && !settled
         Box(modifier.then(if (active) Modifier.graphicsLayer {
             val fraction = FastOutSlowInEasing.transform(entrance.value)
-            // Only main-tab changes slide across the screen; other pages retain subtle entrance motion.
+            // Tabs slide across the screen; nested pages (View, Edit, Remove, Save) use a softer slide that
+            // fades in. Direction +1 enters from the trailing edge, -1 (back) from the leading edge.
+            // Everything runs in the graphics layer, so metadata loading never triggers recomposition.
             translationX = if (slideDirection == 0) 8.dp.toPx() * (1f - fraction)
-                else slideDirection * size.width * 0.42f * (1f - fraction)
-            if (slideDirection != 0) alpha = 0.75f + 0.25f * fraction
+                else slideDirection * size.width * (if (soft) 0.18f else 0.5f) * (1f - fraction)
+            if (slideDirection != 0) {
+                val start = if (soft) 0f else 0.55f
+                alpha = start + (1f - start) * fraction
+                compositingStrategy = CompositingStrategy.ModulateAlpha
+            }
         } else Modifier)) {
             CompositionLocalProvider(LocalPageEntrance provides if (active) entrance.asState() else null, content = content)
         }
@@ -147,3 +156,6 @@ internal fun nextSwipeTabIndex(
     val logicalDrag = if (rtl) -dragPx else dragPx
     return (current + if (logicalDrag < 0f) 1 else -1).coerceIn(0, totalTabs - 1)
 }
+
+/** +1 when moving deeper into the app, -1 when going back, 0 when depth is unchanged. */
+internal fun depthDirection(fromDepth: Int, toDepth: Int): Int = (toDepth - fromDepth).coerceIn(-1, 1)

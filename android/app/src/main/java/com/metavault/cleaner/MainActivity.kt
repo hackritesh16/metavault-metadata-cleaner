@@ -102,6 +102,12 @@ private enum class Page(val label: String) {
 }
 
 private val LibraryPages = setOf(Page.PHOTOS, Page.VIDEOS, Page.AUDIO, Page.PDFS, Page.DOCS)
+private fun pageDepth(page: Page): Int = when (page) {
+    Page.VIEW, Page.ABOUT, Page.APPEARANCE, Page.PHOTOS, Page.VIDEOS, Page.AUDIO, Page.PDFS, Page.DOCS -> 1
+    Page.EDIT, Page.REMOVE -> 2
+    Page.SAVE -> 3
+    else -> 0
+}
 private val SwipeTabPages = listOf(Page.HOME, Page.BROWSE, Page.CLEANER, Page.HISTORY, Page.SETTINGS)
 
 internal data class HistoryEntry(val name: String, val detail: String, val recordedAt: Long = android.os.SystemClock.elapsedRealtimeNanos())
@@ -360,6 +366,13 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     }
     LaunchedEffect(page) {
         if (page !in SwipeTabPages) primarySlideDirection = 0
+    }
+    // Direction of the page change: tabs follow their order, nested pages go deeper or back.
+    val previousPage = remember { arrayOf(page) }
+    val transitionDirection = remember(page) {
+        val before = previousPage[0]
+        previousPage[0] = page
+        if (page in SwipeTabPages && before in SwipeTabPages) 0 else depthDirection(pageDepth(before), pageDepth(page))
     }
     val isRtl = androidx.compose.ui.platform.LocalLayoutDirection.current == LayoutDirection.Rtl
     val mainPageSwipe = if (page in SwipeTabPages && !busy && !browseForMetadata) {
@@ -799,9 +812,9 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                     Header(home = page == Page.HOME)
                     AuroraPageMotion(
                         page, Modifier.weight(1f).fillMaxWidth().then(mainPageSwipe),
-                        slideDirection = if (page in SwipeTabPages) {
-                            primarySlideDirection * (if (isRtl) -1 else 1)
-                        } else 0
+                        slideDirection = (if (page in SwipeTabPages && primarySlideDirection != 0) primarySlideDirection
+                            else transitionDirection) * (if (isRtl) -1 else 1),
+                        soft = page !in SwipeTabPages
                     ) {
                         if (page == Page.BROWSE) {
                             browserState.SaveableStateProvider("browse") {
