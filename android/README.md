@@ -25,6 +25,28 @@ Download one artifact from the Android APK Build workflow and extract the APK to
 For a connected device, `adb shell getprop ro.product.cpu.abi` prints the architecture to choose.
 Local builds write `android/app/build/outputs/apk/debug/app-<abi>-debug.apk`.
 
+## GitHub Actions quality gates
+
+On every Android push to `main` (and pull requests targeting `main`), the
+`Android APK Build` workflow builds all four ABI APKs and runs the entire
+`testDebugUnitTest` suite **once**. Three required checks read that test run's
+JUnit XML rather than repeating the Gradle build:
+
+- **Metadata engine tests** — image/EXIF blocks, container formats and edit logic.
+- **Navigation regression tests** — tab transitions and the working #294
+  Metadata Inspector → Edit rescan contract (source-level check).
+- **Advanced Save tests** — rename, collision, overwrite/backup recovery and edit deltas.
+
+A missing, failed or skipped required unit-test class fails its check. A successful
+CI run establishes passing builds and JVM checks, **not** verified phone UI behavior.
+
+Android emulator/device tests are **manual only**: open GitHub Actions →
+**Android APK Build** → **Run workflow** on `main`, then select
+`motion_smoke`, `viewer_smoke`, `transform_tests` and/or
+`metadata_roundtrip`. The last option checks metadata edit/verify round-trips
+and selected format tests on an API 29 emulator; no emulator starts automatically
+on routine pushes.
+
 ## Target-size image exports
 
 In Resize & Compress, choose an image format and a per-file KB or MB target. The app measures each encoding and keeps the highest tested quality that fits the chosen dimensions. For PNG, encoding is lossless at those dimensions. Enable **Allow smaller image dimensions to meet target** to let the app reduce pixel count if necessary. The review shows the actual dimensions and byte size, including results above target. AVIF export requires Android 14 or newer and a compatible device encoder.

@@ -17,8 +17,9 @@ def run():
     shell("input", "keyevent", "4")
     select("PDF / Audio / Documents", tap=True)
     select("Edit Metadata", tap=True)
-    select("Show roots")
-    shell("input", "keyevent", "4")
+    # Cleaner Edit now intentionally opens MetaVault's in-app browser, not DocumentsUI.
+    select("File Browser")
+    select("Cleaner", tap=True)
     select("Remove Metadata", tap=True)
     select("Show roots")
     shell("input", "keyevent", "4")
