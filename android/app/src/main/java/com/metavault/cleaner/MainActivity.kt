@@ -335,9 +335,13 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     var videoInputHash by remember { mutableStateOf<ByteArray?>(null) }
     // Single-video removal keeps the prepared copy on disk through Advanced Save.
     var readyFile by remember { mutableStateOf<File?>(null) }
-    DisposableEffect(readyFile) {
-        val temporaryOutput = readyFile
-        onDispose { temporaryOutput?.delete() }
+    // Do not tie the prepared video's lifetime to Compose disposal:
+    // Android's DocumentsUI folder picker can temporarily dispose this composition.
+    // Release only after saving, changing files, cancelling or leaving Advanced Save.
+    fun releasePreparedVideo() {
+        val old = readyFile
+        readyFile = null
+        old?.delete()
     }
     var outBase by remember { mutableStateOf("metavault-clean") }
     var outExt by remember { mutableStateOf("jpg") }
@@ -372,6 +376,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         val newIndex = SwipeTabPages.indexOf(target)
         primarySlideDirection = if (oldIndex < 0) 0 else if (newIndex > oldIndex) 1 else -1
         browseForMetadata = false
+        if (page == Page.SAVE) releasePreparedVideo()
         page = target
     }
     LaunchedEffect(page) {
@@ -415,7 +420,9 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
 
     BackHandler(enabled = page != Page.HOME || busy) {
         if (busy) say("Please wait for the current file operation to finish.")
-        else page = when (page) {
+        else {
+            if (page == Page.SAVE) releasePreparedVideo()
+            page = when (page) {
             Page.SAVE -> preparedFrom
             Page.REMOVE -> removeFrom
             Page.EDIT -> editFrom
@@ -423,6 +430,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
             in LibraryPages -> Page.BROWSE
             Page.ABOUT, Page.APPEARANCE -> Page.SETTINGS
             else -> Page.HOME
+            }
         }
     }
 
@@ -529,7 +537,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
             mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
             if (fileName == "No file selected") fileName = uri.lastPathSegment?.substringAfterLast('/') ?: "Selected file"
             readyBytes = null
-            readyFile = null
+            releasePreparedVideo()
             status = "File selected."
             if (page !in listOf(Page.VIEW, Page.EDIT, Page.REMOVE, Page.SAVE)) originPage = page
             page = if (browseForMetadata) pendingPage else Page.VIEW
@@ -554,7 +562,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         if (page !in listOf(Page.VIEW, Page.EDIT, Page.REMOVE, Page.SAVE)) originPage = page
         pendingPage = destination
         readyBytes = null
-            readyFile = null
+            releasePreparedVideo()
         sourceFormatBytes = null
         expectedEdits = emptyMap()
         status = ""
@@ -589,7 +597,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         fileName = item.name
         mime = item.mime
         readyBytes = null
-            readyFile = null
+            releasePreparedVideo()
         sourceFormatBytes = null
         expectedEdits = emptyMap()
         status = "File selected."
@@ -621,7 +629,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                     say("Done. The original was replaced. A backup is kept; restore it from History.", saved = true)
                     history = listOf(HistoryEntry(label, detail)) + history
                     readyBytes = null
-            readyFile = null
+            releasePreparedVideo()
                     sourceFormatBytes = null
                     if (page == Page.SAVE) page = preparedFrom
                     thumbCache.evictAll()
@@ -692,7 +700,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                     say("Saved and verified $name.", saved = true)
                     history = listOf(HistoryEntry(name, lastAction)) + history
                     readyBytes = null
-            readyFile = null
+            releasePreparedVideo()
                     sourceFormatBytes = null
                     page = preparedFrom
                 }
@@ -753,7 +761,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         val changes = if (edit) changedMetadata(fields.orEmpty(), editValues) else emptyMap()
         if (edit && (!editAvailable || changes.isEmpty())) return
         busy = true
-        readyFile = null
+        releasePreparedVideo()
         status = if (edit) "Applying changes…" else "Preparing cleaned copy…"
         val video = !edit && MetadataEngine.kindOf(fileName, mime) == MetadataEngine.Kind.MP4
         if (video) {
@@ -1009,6 +1017,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                     Page.VIEW, Page.EDIT, Page.REMOVE, Page.SAVE -> if (selectedUri != null) key(page, selectedUri) {
                                         val uri = selectedUri!!
                                         AuroraTextButton(enabled = !busy, onClick = {
+                                            if (page == Page.SAVE) releasePreparedVideo()
                                             page = when (page) {
                                                 Page.SAVE -> preparedFrom
                                                 Page.REMOVE -> removeFrom

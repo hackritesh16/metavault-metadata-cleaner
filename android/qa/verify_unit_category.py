@@ -63,6 +63,8 @@ def large_mp4_contracts() -> None:
         "Remux copies encoded streams": '"-map", "0", "-c", "copy"' in processor,
         "File-backed save is used": "saveCopyFromFile(context, destination, file" in main,
         "Save reads back and verifies SHA-256": "verifySavedFile(source, openReader)" in exported,
+        "Folder picker cannot delete prepared video": "DisposableEffect(readyFile)" not in main and "fun releasePreparedVideo()" in main,
+        "Explicit cleanup after successful save": "releasePreparedVideo()" in main and "Saved and verified" in main,
     }
     missing = [name for name, ok in checks.items() if not ok]
     if missing:

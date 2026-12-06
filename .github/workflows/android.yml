@@ -113,12 +113,12 @@ jobs:
 
       # Instrumentation tests need a real Android runtime. Only build them for
       # explicitly requested manual runs, never on each push.
-      - name: Compile metadata device tests (manual)
-        if: github.event_name == 'workflow_dispatch' && (inputs.metadata_roundtrip || inputs.video_save)
+      - name: Compile metadata device tests (manual or video verification)
+        if: (github.event_name == 'workflow_dispatch' && (inputs.metadata_roundtrip || inputs.video_save)) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-video]'))
         run: gradle -p android assembleDebugAndroidTest
 
-      - name: Upload metadata device test APK (manual)
-        if: github.event_name == 'workflow_dispatch' && (inputs.metadata_roundtrip || inputs.video_save)
+      - name: Upload metadata device test APK (manual or video verification)
+        if: (github.event_name == 'workflow_dispatch' && (inputs.metadata_roundtrip || inputs.video_save)) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-video]'))
         uses: actions/upload-artifact@v4
         with:
           name: metavault-metadata-tests
@@ -221,7 +221,7 @@ jobs:
 
   metadata-device:
     name: Metadata round-trip emulator (manual, API 29)
-    if: github.event_name == 'workflow_dispatch' && (inputs.metadata_roundtrip || inputs.video_save)
+    if: (github.event_name == 'workflow_dispatch' && (inputs.metadata_roundtrip || inputs.video_save)) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-video]'))
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -255,8 +255,8 @@ jobs:
             grep -E 'OK \([0-9]+ tests?\)' metadata-report/roundtrip.txt
             ! grep -E 'FAILURES|INSTRUMENTATION_FAILED' metadata-report/roundtrip.txt
             if [ "${{ inputs.metadata_roundtrip }}" = "true" ]; then python3 android/qa/cleaner_smoke.py; fi
-            if [ "${{ inputs.video_save }}" = "true" ]; then python3 android/qa/video_save_smoke.py; fi
-            if [ "${{ inputs.video_save }}" = "true" ]; then adb exec-out run-as com.metavault.cleaner cat files/video-progress-test.png > metadata-report/video-processing.png; fi
+            if [ "${{ inputs.video_save }}" = "true" ] || [ "${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-video]') }}" = "true" ]; then python3 android/qa/video_save_smoke.py; fi
+            if [ "${{ inputs.video_save }}" = "true" ] || [ "${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-video]') }}" = "true" ]; then adb exec-out run-as com.metavault.cleaner cat files/video-progress-test.png > metadata-report/video-processing.png; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
