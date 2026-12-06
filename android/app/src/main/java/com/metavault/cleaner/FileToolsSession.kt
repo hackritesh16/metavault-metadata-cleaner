@@ -3,6 +3,7 @@ package com.metavault.cleaner
 import android.app.*
 import android.content.Context
 import android.content.Intent
+import android.content.IntentSender
 import android.net.Uri
 import android.os.IBinder
 import androidx.compose.runtime.*
@@ -58,8 +59,21 @@ internal class FileToolsSession private constructor(private val context: Applica
         private set
 
     val history = mutableStateListOf<HistoryEntry>()
+    var writeConsentRequest by mutableStateOf<IntentSender?>(null)
+        private set
+    private var consentAnswer: CompletableDeferred<Boolean>? = null
     private var job: Job? = null
     private var pending: (suspend () -> Unit)? = null
+
+    suspend fun requestWriteConsent(sender: IntentSender): Boolean = withContext(Dispatchers.Main.immediate) {
+        val deferred = CompletableDeferred<Boolean>()
+        check(consentAnswer == null)
+        consentAnswer = deferred
+        writeConsentRequest = sender
+        try { deferred.await() } finally { consentAnswer = null; writeConsentRequest = null }
+    }
+
+    fun completeWriteConsent(granted: Boolean) { consentAnswer?.complete(granted) }
 
     fun close() {
         if (!busy) {
@@ -293,18 +307,36 @@ internal class FileToolsSession private constructor(private val context: Applica
                     withContext(NonCancellable) {
                         val name =
                             withContext(Dispatchers.IO) {
-                                saveTransform(context, tree, result, stem, selected) {
-                                    saveContext.ensureActive()
+                                if (tree == null) {
+                                    require(validStem(stem))
+                                    require(result.overwriteAllowed) { "Use a new copy for this format or file size." }
+                                    val backup = backupOriginal(context, result.source.uri, result.source.name)
+                                    replaceWithConsent(
+                                        context,
+                                        result.source.uri,
+                                        result.source.name,
+                                        backup,
+                                        ::requestWriteConsent,
+                                    ) {
+                                        replaceTransformWithBackup(context, result, backup) {
+                                            saveContext.ensureActive()
+                                        }
+                                    }
+                                    result.source.name
+                                } else {
+                                    saveTransform(context, tree, result, stem, selected) {
+                                        saveContext.ensureActive()
+                                    }
                                 }
                             }
                         saved[uri] = name
-                        history.add(
-                            0,
+                        val entry =
                             HistoryEntry(
                                 name,
                                 "Verified file export · ${sizeText(result.file.length())}",
-                            ),
-                        )
+                            )
+                        ExportHistoryStore.append(context, entry)
+                        history.add(0, entry)
                         refresh++
                     }
                 } catch (e: CancellationException) {

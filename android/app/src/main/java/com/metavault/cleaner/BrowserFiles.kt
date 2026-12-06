@@ -18,7 +18,9 @@ internal val browserFilters = mapOf("All Files" to "", "Images" to "Photo", "Vid
 
 internal val DeviceMedia.extension get() = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
 internal val DeviceMedia.isFolder get() = mime == Document.MIME_TYPE_DIR
-internal val DeviceMedia.cleanableFormat get() = (size == null || size <= MetadataEngine.MAX_BYTES) &&
+internal val DeviceMedia.editableFormat get() = !exceedsMetadataLimit(size) &&
+    MetadataEngine.kindOf(name, mime) !in setOf(MetadataEngine.Kind.UNSUPPORTED, MetadataEngine.Kind.OTHER_MEDIA)
+internal val DeviceMedia.cleanableFormat get() = !exceedsCleanLimit(MetadataEngine.kindOf(name, mime), size) &&
     MetadataEngine.kindOf(name, mime) !in setOf(MetadataEngine.Kind.UNSUPPORTED, MetadataEngine.Kind.OTHER_MEDIA)
 
 internal val DeviceMedia.compressibleFormat: Boolean

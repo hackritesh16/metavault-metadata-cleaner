@@ -91,7 +91,7 @@ The native Android image stripping path normally operates on metadata segments *
 - Conversion or fallback processing can alter image bytes, visual quality, transparency or output size.
 - Results depend on the file's actual structure; always verify important outputs before sharing.
 - The Android engine applies a **64 MB input-file limit**.
-- MetaVault's browser prototype is **not identical** to the Android cleaner. Its image workflow uses canvas decoding/re-encoding, which can change pixels or file size.
+- MetaVault's browser app (`index.html`, `metadata-engine.js`, `app.js`) performs local binary inspection for JPEG, PNG, WebP, MP3, MP4/MOV, PDF and Office files, and lossless metadata removal for JPEG, PNG, WebP and MP3. Optional format conversion uses canvas re-encoding, which can change pixels or file size.
 
 </details>
 
@@ -145,7 +145,7 @@ gradle -p android testDebugUnitTest
 
 The APK is generated in `android/app/build/outputs/apk/debug/` after a successful build.
 
-**Browser prototype:** source files such as `app.js`, `vendor/exifr.full.umd.js`, and `fonts/` remain in the repository. The browser prototype is separate from the Android application; check its dependencies and behavior independently.
+**Browser app:** source files `index.html`, `metadata-engine.js`, `app.js`, `style.css`, and `fonts/` are included at the repository root and run 100% locally with zero external dependencies.
 
 ## 🧱 Tech stack
 
@@ -157,7 +157,7 @@ The APK is generated in `android/app/build/outputs/apk/debug/` after a successfu
 | Device files | Storage Access Framework, Android media APIs |
 | Build | Gradle Kotlin DSL, Java 17 |
 | Automated checks | GitHub Actions, JUnit |
-| Browser prototype | JavaScript, bundled `exifr` |
+| Browser app | Pure client-side JavaScript (`metadata-engine.js`, `app.js`) |
 
 <details>
 <summary><b>📂 View project structure</b></summary>
@@ -194,7 +194,7 @@ metavault-metadata-cleaner/
 - [ ] Broader Office-document metadata coverage
 - [ ] Automated before/after metadata verification and safety tests
 - [ ] Public, versioned release APKs and verified screenshot gallery
-- [ ] Complete and package the browser prototype
+- [x] Complete the browser inspector & lossless image/MP3 cleaner (`metadata-engine.js`)
 
 *The roadmap is aspirational; unchecked items are not shipping features.*
 
@@ -206,7 +206,7 @@ For code changes, start with [`AGENTS.md`](AGENTS.md), use the relevant [enginee
 
 ## 💚 Credits & notices
 
-MetaVault uses AndroidX libraries and includes the browser-side [`exifr`](https://github.com/MikeKovarik/exifr) dependency. See [vendor notices](vendor/exifr.LICENSE.txt) and [font notices](fonts/LICENSES.txt) for included third-party materials.
+MetaVault uses AndroidX libraries, FFmpegKit, and PDFBox-Android. See [font notices](fonts/LICENSES.txt) and `android/app/src/main/assets/licenses/` for included third-party notices.
 
 **Repository note:** No top-level `LICENSE` file is currently present. Do not assume a project-wide open-source license without one being published.
 

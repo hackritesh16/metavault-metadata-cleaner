@@ -1,10 +1,13 @@
 package com.metavault.cleaner
 
+import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.content.IntentSender
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
@@ -49,12 +52,15 @@ internal class BatchCleanerModel(application: Application) : AndroidViewModel(ap
         private set
     var finished by mutableStateOf(false)
         private set
-    val history = mutableStateOf(emptyList<HistoryEntry>())
+    val history = mutableStateOf(ExportHistoryStore.load(application))
     var refresh by mutableIntStateOf(0)
         private set
     var clash by mutableStateOf<NameClash?>(null)
         private set
     private var answer: CompletableDeferred<CollisionChoice>? = null
+    var writeConsentRequest by mutableStateOf<IntentSender?>(null)
+        private set
+    private var consentAnswer: CompletableDeferred<Boolean>? = null
 
     suspend fun decide(conflict: NameClash): CollisionChoice = withContext(Dispatchers.Main.immediate) {
         val pending = CompletableDeferred<CollisionChoice>()
@@ -65,6 +71,16 @@ internal class BatchCleanerModel(application: Application) : AndroidViewModel(ap
     }
 
     fun choose(choice: CollisionChoice) { answer?.complete(choice) }
+
+    suspend fun requestWriteConsent(sender: IntentSender): Boolean = withContext(Dispatchers.Main.immediate) {
+        val pending = CompletableDeferred<Boolean>()
+        check(consentAnswer == null)
+        consentAnswer = pending
+        writeConsentRequest = sender
+        try { pending.await() } finally { consentAnswer = null; writeConsentRequest = null }
+    }
+
+    fun completeWriteConsent(granted: Boolean) { consentAnswer?.complete(granted) }
 
     fun select(uris: List<Uri>) {
         if (running || loading || uris.isEmpty()) return
@@ -94,6 +110,8 @@ internal class BatchCleanerModel(application: Application) : AndroidViewModel(ap
         selected.filter { it.format != null }.forEach { stems[it.uri] = cleanStem(stems.getValue(it.uri)) }
     }
 
+    val hasSupportedFiles: Boolean get() = selected.any { it.format != null }
+
     fun remaining() = selected.filterIndexed { index, item ->
         item.format != null && results.getOrNull(index)?.status != BatchStatus.SAVED
     }
@@ -110,7 +128,7 @@ internal class BatchCleanerModel(application: Application) : AndroidViewModel(ap
     fun stop() { stopRequested = true }
 
     fun start(tree: Uri?) {
-        if (running || loading || finished || selected.isEmpty()) return
+        if (running || loading || finished || !hasSupportedFiles) return
         if (tree == null && !originals) return
         running = true
         val sources = SelectedSources(getApplication(), selected.map { it.uri })
@@ -131,7 +149,11 @@ internal class BatchCleanerModel(application: Application) : AndroidViewModel(ap
                             withContext(Dispatchers.Main) { stage = "Saving and verifying" }
                             val destination = if (tree == null) {
                                 retainWriteGrant(context, item.uri)
-                                replaceVerified(context, item.uri, item.name, copy.bytes)
+                                val backup = backupOriginal(context, item.uri, item.name)
+                                replaceWithConsent(context, item.uri, item.name, backup, ::requestWriteConsent) {
+                                    writeWithRecovery(context, item.uri, copy.bytes, backup)
+                                }
+                                item.name
                             } else saveCopy(context, tree, copy.bytes, names.getValue(item.uri), item.extension,
                                 format.mime, sources, ::decide)
                             if (destination == null) BatchResult(item.name, BatchStatus.SKIPPED, "Skipped at name conflict")
@@ -142,7 +164,7 @@ internal class BatchCleanerModel(application: Application) : AndroidViewModel(ap
                     onResult = {
                         results.add(it)
                         if (it.status == BatchStatus.SAVED) {
-                            history.value = listOf(HistoryEntry(it.name, "Batch export · ${it.detail}")) + history.value
+                            history.value = ExportHistoryStore.append(context, HistoryEntry(it.name, "Batch export · ${it.detail}"))
                         }
                     }
                 )
@@ -173,6 +195,14 @@ internal object LocalFolder : ActivityResultContracts.OpenDocumentTree() {
 internal fun BatchCleanerDialog(model: BatchCleanerModel) {
     val files = rememberLauncherForActivityResult(LocalFiles, model::select)
     val folder = rememberLauncherForActivityResult(LocalFolder) { uri -> uri?.let(model::start) }
+    val writeConsentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        model.completeWriteConsent(result.resultCode == Activity.RESULT_OK)
+    }
+    LaunchedEffect(model.writeConsentRequest) {
+        val sender = model.writeConsentRequest ?: return@LaunchedEffect
+        runCatching { writeConsentLauncher.launch(IntentSenderRequest.Builder(sender).build()) }
+            .onFailure { model.completeWriteConsent(false) }
+    }
     model.clash?.let { conflict ->
         var rename by remember(conflict) { mutableStateOf(false) }
         var stem by remember(conflict) { mutableStateOf(conflict.stem) }
@@ -234,6 +264,7 @@ internal fun BatchCleanerDialog(model: BatchCleanerModel) {
                         model.running -> "Processing file ${minOf(done + 1, total)} of $total"
                         model.finished -> "$saved saved · ${model.results.count { it.status == BatchStatus.SKIPPED }} skipped · " +
                             "${model.results.count { it.status == BatchStatus.FAILED }} failed · ${total - done} unprocessed"
+                        total > 0 && !model.hasSupportedFiles -> "None of these files support batch metadata cleaning. Change the selection to continue."
                         total > 0 -> "$total selected. Review names and choose how to save."
                         else -> "Choose images, MP4, MP3, PDF or Office files. Each output is reopened and verified."
                     }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -295,9 +326,9 @@ internal fun BatchCleanerDialog(model: BatchCleanerModel) {
                 model.finished || total == 0 -> AuroraTextButton(onClick = { files.launch(arrayOf("*/*")) }) {
                     Text(if (model.finished) "Choose another batch" else "Choose files")
                 }
-                model.originals -> AuroraTextButton(enabled = model.selected.any { it.format != null },
+                model.originals -> AuroraTextButton(enabled = model.hasSupportedFiles,
                     onClick = { confirmOriginals = true }) { Text("Review originals") }
-                else -> AuroraTextButton(enabled = model.selected.filter { it.format != null }.all { validStem(model.stems[it.uri].orEmpty()) },
+                else -> AuroraTextButton(enabled = model.hasSupportedFiles && model.selected.filter { it.format != null }.all { validStem(model.stems[it.uri].orEmpty()) },
                     onClick = { folder.launch(null) }) { Text("Choose output folder") }
             }
         },

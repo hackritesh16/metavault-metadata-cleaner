@@ -94,13 +94,20 @@ internal object Mp4Metadata {
         runCatching { withInput(context, bytes) { probe(it, requireCopyable = true) }; true }.getOrDefault(false)
 
     fun inspect(context: Context, bytes: ByteArray): List<MetaField> =
+        withInput(context, bytes, ::readTags)
+
+    /** Reuse the seekable scratch file for platform fields when the source is a SAF pipe. */
+    internal fun inspectStream(context: Context, bytes: ByteArray, platformFields: (File) -> List<MetaField>): List<MetaField> =
         withInput(context, bytes) { input ->
-            val tags = probe(input).tags
-            tags.filterKeys { it !in structural }.map { (key, value) ->
-                val label = editable.entries.firstOrNull { it.value == key }?.key
-                    ?: key.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
-                MetaField(label, value)
-            }
+            val container = runCatching { readTags(input) }.getOrDefault(emptyList())
+            container + platformFields(input).filterNot { field -> container.any { it.key == field.key } }
+        }
+
+    private fun readTags(input: File): List<MetaField> =
+        probe(input).tags.filterKeys { it !in structural }.map { (key, value) ->
+            val label = editable.entries.firstOrNull { it.value == key }?.key
+                ?: key.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
+            MetaField(label, value)
         }
 
     private fun verifyTracks(before: Probe, after: Probe) {
@@ -187,12 +194,16 @@ internal object Mp4Metadata {
      */
     suspend fun cleanFile(context: Context, uri: Uri, report: (VideoProgress) -> Unit = {}): CleanedFile {
         val advertised = inputSize(context, uri)
-        require(advertised in 1..LARGE_FILE_LIMIT) {
-            "Choose a nonempty MP4 with a readable size of up to 512 MB."
+        val hasKnownSize = advertised > 0L
+        if (hasKnownSize) {
+            require(advertised <= LARGE_FILE_LIMIT) {
+                "Choose a nonempty MP4 with a readable size of up to 512 MB."
+            }
         }
         val cache = context.cacheDir
         // Input spool + output remux both need space; fail before touching the original.
-        check(cache.usableSpace > advertised * 2L + 64L * 1024 * 1024) {
+        val requiredFree = if (hasKnownSize) advertised * 2L + 64L * 1024 * 1024 else 64L * 1024 * 1024
+        check(cache.usableSpace > requiredFree) {
             "Insufficient temporary storage. Free space for two video copies and try again."
         }
         val input = File.createTempFile("metavault-large-source-", ".mp4", cache)
@@ -202,8 +213,8 @@ internal object Mp4Metadata {
             val ctx = currentCoroutineContext()
             val hash = java.security.MessageDigest.getInstance("SHA-256")
             var last = -1
-            fun update(percent: Int, stage: String, bytes: Long? = null) {
-                report(VideoProgress(stage, percent, advertised, bytes))
+            fun update(percent: Int, stage: String, bytes: Long? = null, totalSize: Long = advertised) {
+                report(VideoProgress(stage, percent, totalSize, bytes))
             }
             update(0, "Reading original")
             val header = ByteArray(16)
@@ -222,20 +233,38 @@ internal object Mp4Metadata {
                         }
                         total += count
                         check(total <= LARGE_FILE_LIMIT) { "MP4 exceeds the 512 MB safe processing limit." }
+                        if (!hasKnownSize) {
+                            check(cache.usableSpace > 32L * 1024 * 1024) {
+                                "Insufficient temporary storage. Free space for two video copies and try again."
+                            }
+                        }
                         writer.write(buffer, 0, count)
                         hash.update(buffer, 0, count)
-                        val percent = (total * 48 / advertised).coerceAtMost(48).toInt()
-                        if (percent != last) { update(percent, "Reading original"); last = percent }
+                        if (hasKnownSize) {
+                            val percent = (total * 48 / advertised).coerceAtMost(48).toInt()
+                            if (percent != last) { update(percent, "Reading original"); last = percent }
+                        } else if (last < 0 || total - last.toLong() * 1024 * 1024 >= 2L * 1024 * 1024) {
+                            last = (total / (1024 * 1024)).toInt()
+                            update((total * 48 / LARGE_FILE_LIMIT).coerceIn(1, 48).toInt(), "Reading original")
+                        }
                     }
                 }
             } ?: error("Cannot read this MP4 file")
-            require(total == advertised) { "Video file changed while it was being read. Choose it again." }
+            require(total in 1..LARGE_FILE_LIMIT) { "Choose a nonempty MP4 up to 512 MB." }
+            if (hasKnownSize) {
+                require(total == advertised) { "Video file changed while it was being read. Choose it again." }
+            } else {
+                check(cache.usableSpace > total + 32L * 1024 * 1024) {
+                    "Insufficient temporary storage. Free space for two video copies and try again."
+                }
+            }
+            val expectedSize = if (hasKnownSize) advertised else total
             require(looksLikeMp4(header)) { "Unsupported or invalid MP4 container." }
             ctx.ensureActive()
-            update(48, "Checking video tracks")
+            update(48, "Checking video tracks", totalSize = expectedSize)
             val before = probe(input, requireCopyable = true)
             ctx.ensureActive()
-            update(49, "Removing container metadata", 0)
+            update(49, "Removing container metadata", 0, expectedSize)
             val args = arrayOf(
                 "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
                 "-protocol_whitelist", "file", "-format_whitelist", "mov",
@@ -249,7 +278,7 @@ internal object Mp4Metadata {
                 while (!finished.await(250, TimeUnit.MILLISECONDS)) {
                     ctx.ensureActive()
                     val written = output.length()
-                    update(49 + (written * 48 / advertised).coerceIn(0, 48).toInt(), "Removing container metadata", written)
+                    update(49 + (written * 48 / expectedSize).coerceIn(0, 48).toInt(), "Removing container metadata", written, expectedSize)
                     check(written <= LARGE_FILE_LIMIT && cache.usableSpace > 24L * 1024 * 1024) {
                         "MP4 output exceeds the safe limit or temporary storage ran out."
                     }
@@ -266,7 +295,7 @@ internal object Mp4Metadata {
                 "MP4 stream-copy failed. Your original video remains unchanged."
             }
             check(output.length() in 1..LARGE_FILE_LIMIT) { "Output is empty or exceeds 512 MB." }
-            update(98, "Verifying tracks and metadata", output.length())
+            update(98, "Verifying tracks and metadata", output.length(), expectedSize)
             val after = probe(output, requireCopyable = true)
             ctx.ensureActive()
             verifyTracks(before, after)
@@ -274,7 +303,7 @@ internal object Mp4Metadata {
             check(originalTags.keys.none { after.tags[it].orEmpty().isNotBlank() }) {
                 "MP4 metadata verification failed; some original container tags remain."
             }
-            update(100, "Copy verified", output.length())
+            update(100, "Copy verified", output.length(), expectedSize)
             delivered = true
             return CleanedFile(
                 file = output,

@@ -77,18 +77,19 @@ The target-size workflow was informed by ImageToolbox's Apache-2.0-licensed comp
 - Home, Browse, Cleaner, History and Settings tabs, plus category screens.
 - Neutral transparent glass, eight themes, saved custom photo background and sliding navigation.
 - On-device metadata inspection and supported cleaning; no file upload endpoint.
-- Safe new-copy exports; optional original overwrite requires confirmation and a private backup.
-- Session-only export history and persistent original backups with restore/delete controls.
+- Safe new-copy exports; optional original overwrite requires confirmation, write consent where Android requires it, and a private backup.
+- Local persisted export history (clearable in History; stores only file name, action summary and time) and persistent original backups with restore/delete controls.
 
 | Format | Current support | Limits |
 | --- | --- | --- |
 | JPEG | Inspect, edit selected EXIF, strip metadata blocks | Keeps orientation and trailing data; no invisible watermark removal |
 | PNG/WebP | Inspect, edit supported EXIF, strip supported container metadata | Keeps encoded pixels; trailing data is reported/retained |
 | Image conversion | JPG/PNG/WebP re-encoding | Pixels/quality can change |
-| MP3 | Inspect via Android; strip ID3v1/v2 | APE and other tags are outside this cleaner |
-| DOCX/XLSX/PPTX | Inspect and clear selected core/application properties | Not complete document sanitization; dates, revisions, custom properties and embedded content may remain |
-| Video/other audio | Inspect fields exposed by Android | Cleaning unsupported |
-| PDF | Select files | Inspection/cleaning unsupported |
+| MP3 | Inspect, edit ID3v2.3 text/comment fields; strip ID3v1/v2 | APE and other tags are outside this cleaner |
+| MP4 | Inspect, edit container tags (up to 64 MB), remove container metadata by stream copy (up to 512 MB single-file) | Compatible H.264/HEVC/MPEG4/AV1 + AAC/MP3/ALAC only; stream-level/timed metadata may remain |
+| DOCX/XLSX/PPTX | Inspect, edit core properties, and clear selected core/application properties | Unsigned packages only; not complete document sanitization (dates, revisions, custom properties and embedded content may remain) |
+| PDF | Inspect, edit document Info, and clear document Info + catalog XMP | Unsigned/unencrypted only; page/object metadata, attachments and hidden content are not sanitized |
+| Other video/audio | Inspect fields exposed by Android | Metadata editing and cleaning unsupported |
 
 ## Aurora Glass design system
 
@@ -137,6 +138,5 @@ permission policies for legacy, granular, denied and selected-only access. Build
 and lint do not replace physical-device tests of permission dialogs, partial
 selection, revoked access, background persistence, exports or backup restoration.
 
-No universal metadata removal or Metadata2Go feature parity is claimed. Persistent
-export history, video/PDF engines, full document
-sanitization, conversion memory/orientation checks and release signing remain work.
+No universal metadata removal or Metadata2Go feature parity is claimed. Full document
+sanitization, non-MP4/non-MP3 video/audio cleaning, conversion memory/orientation checks and release signing remain work.

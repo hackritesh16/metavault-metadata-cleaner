@@ -1,6 +1,10 @@
 package com.metavault.cleaner
 
+import android.content.ContentResolver
 import android.content.ContentValues
+import android.content.ContextWrapper
+import android.content.pm.ProviderInfo
+import android.net.Uri
 import android.provider.MediaStore
 import java.io.File
 import java.io.DataOutputStream
@@ -76,6 +80,24 @@ class Mp4MetadataInstrumentedTest {
             resolver.delete(source, null, null)
             generated.forEach { it.delete() }
         }
+    }
+
+    @Test fun unknownLengthMp4CanBeInspectedEditedAndCleanedWithinTheByteLimit() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val provider = UnknownSizeFixtureProvider().apply {
+            attachInfo(instrumentation.context, ProviderInfo().apply { authority = "com.metavault.cleaner.test.pipe" })
+        }
+        val resolver = ContentResolver.wrap(provider)
+        val context = object : ContextWrapper(instrumentation.targetContext) {
+            override fun getContentResolver(): ContentResolver = resolver
+        }
+        val source = Uri.parse("content://com.metavault.cleaner.test.pipe/sample.mp4")
+        assertEquals(null, MetadataEngine.reportedSize(context, source))
+        assertTrue(MetadataEngine.canEdit(context, source, "sample.mp4", "video/mp4"))
+        val fields = MetadataEngine.inspect(context, source, "sample.mp4", "video/mp4")
+        assertTrue(fields.any { it.key == "Title" && it.value == "PrivateTest" })
+        val clean = requireNotNull(MetadataEngine.clean(context, source, "sample.mp4", "video/mp4"))
+        assertFalse(Mp4Metadata.inspect(context, clean.bytes).any { it.key == "Title" })
     }
 
     @Test fun videoContainerTags_canEditAndCleanWithoutChangingTracks() {

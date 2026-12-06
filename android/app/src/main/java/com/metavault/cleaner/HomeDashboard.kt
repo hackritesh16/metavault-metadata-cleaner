@@ -48,13 +48,13 @@ private data class Storage(val used: Long, val free: Long, val exports: Long?, v
 private fun storage(context: Context): Storage {
     val disk = StatFs(context.filesDir.path)
     val exports = if (Build.VERSION.SDK_INT < 29) null else runCatching {
-        context.contentResolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+        val collection = MediaStore.Files.getContentUri("external")
+        context.contentResolver.query(collection,
             arrayOf(MediaStore.MediaColumns.SIZE), "${MediaStore.MediaColumns.RELATIVE_PATH} = ?",
             arrayOf("${Environment.DIRECTORY_PICTURES}/MetaVault/"), null)?.use { cursor ->
             var bytes = 0L
             while (cursor.moveToNext()) {
-                if (cursor.isNull(0)) return@use null
-                bytes += cursor.getLong(0)
+                if (!cursor.isNull(0)) bytes += cursor.getLong(0)
             }
             bytes
         }

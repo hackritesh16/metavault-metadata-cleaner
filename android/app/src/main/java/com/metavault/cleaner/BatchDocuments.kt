@@ -1,9 +1,11 @@
 package com.metavault.cleaner
 
+import android.app.RecoverableSecurityException
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.IntentSender
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -12,6 +14,7 @@ import android.provider.DocumentsContract.Document
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.MessageDigest
@@ -33,6 +36,65 @@ internal fun documentKey(uri: Uri): Pair<String?, String> {
 internal fun retainWriteGrant(context: Context, uri: Uri) {
     runCatching { context.contentResolver.takePersistableUriPermission(uri,
         Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+}
+
+internal fun deleteBackupFiles(backup: File) {
+    backup.delete()
+    File(backup.parentFile, backup.name + ".uri").delete()
+}
+
+internal fun writeConsentSender(context: Context, uri: Uri, error: Throwable): IntentSender? {
+    if (error is SecurityException) {
+        if (Build.VERSION.SDK_INT >= 29 && error is RecoverableSecurityException) {
+            return error.userAction.actionIntent.intentSender
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            return runCatching {
+                MediaStore.createWriteRequest(context.contentResolver, listOf(uri)).intentSender
+            }.getOrNull()
+        }
+        return null
+    }
+    if (error is FileNotFoundException) {
+        val message = error.message.orEmpty()
+        if ((message.contains("denied", ignoreCase = true) || message.contains("EACCES")) && Build.VERSION.SDK_INT >= 30) {
+            return runCatching {
+                MediaStore.createWriteRequest(context.contentResolver, listOf(uri)).intentSender
+            }.getOrNull()
+        }
+    }
+    return null
+}
+
+internal suspend fun replaceWithConsent(
+    context: Context,
+    target: Uri,
+    name: String,
+    backup: File,
+    requestConsent: suspend (IntentSender) -> Boolean,
+    attemptWrite: () -> Unit
+) {
+    try {
+        attemptWrite()
+    } catch (error: Exception) {
+        val sender = writeConsentSender(context, target, error)
+        if (sender == null) {
+            deleteBackupFiles(backup)
+            throw error
+        }
+        val granted = requestConsent(sender)
+        if (!granted) {
+            deleteBackupFiles(backup)
+            throw IllegalStateException("Write permission was not granted for $name. Original is unchanged.", error)
+        }
+        try {
+            attemptWrite()
+        } catch (retryError: Exception) {
+            // Only remove the backup if the retry never opened the writer; if writeWithRecovery wrapped it, keep backup!
+            if (retryError !is IllegalStateException) deleteBackupFiles(backup)
+            throw retryError
+        }
+    }
 }
 
 internal fun replaceVerified(context: Context, target: Uri, name: String, bytes: ByteArray, verify: (Uri) -> Unit = {}): String {

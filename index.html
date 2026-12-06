@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#0A0F1A">
   <meta name="color-scheme" content="dark">
-  <meta name="description" content="MetaVault removes location, camera and author data from your photos. Everything runs in your browser and nothing is uploaded.">
-  <title>MetaVault — Metadata Cleaner</title>
+  <meta name="description" content="MetaVault inspects and removes location, camera, author and tag metadata locally in your browser. Nothing is uploaded.">
+  <title>MetaVault — Metadata Inspector & Cleaner</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='8' fill='%233A63E8'/%3E%3Ccircle cx='14' cy='14' r='7' fill='none' stroke='%23fff' stroke-width='2'/%3E%3Ccircle cx='14' cy='14' r='2' fill='%23fff'/%3E%3Cpath d='M14 4v3M14 21v3M4 14h3M21 14h3' stroke='%23fff' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="preload" href="./fonts/bricolage-grotesque.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="./fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
@@ -26,9 +26,9 @@
   <main class="wrap">
     <section class="hero">
       <div class="hero-copy">
-        <h1>Share the photo, not where you took it.</h1>
-        <p>Photos quietly record the location, time and device behind them. MetaVault saves a clean copy without that data, and your original stays untouched.</p>
-        <p class="hero-note">Works with JPG, PNG and WEBP today. Video, audio and PDF are planned.</p>
+        <h1>Share the file, not where you made it.</h1>
+        <p>Photos, audio and documents quietly record GPS location, camera serials, AI prompts and author details. Inspect what is inside and save a clean copy without uploading anything.</p>
+        <p class="hero-note">Lossless cleaning for JPG, PNG, WEBP and MP3 in browser. Inspect-only for MP4, PDF and Office (full cleaning in the Android app).</p>
       </div>
 
       <div class="readout" role="img" aria-label="Example of data hidden inside a photo: camera model, date taken, GPS location, editing software and author, each covered by a black redaction bar.">
@@ -40,65 +40,85 @@
           <div class="row"><dt>Software</dt><dd><span class="val" style="--i:3">Snapseed 2.0</span></dd></div>
           <div class="row"><dt>Author</dt><dd><span class="val" style="--i:4">Priya Nair</span></dd></div>
         </dl>
-        <p class="readout-foot">What MetaVault removes from your copy.</p>
+        <p class="readout-foot">What MetaVault inspects and removes from your copy.</p>
       </div>
     </section>
 
-    <section class="workspace" aria-label="Clean a file">
+    <section class="workspace" aria-label="Inspect and clean files">
       <p id="notice" class="notice hidden" role="alert"></p>
 
       <div class="step">
-        <div class="step-head"><span class="step-num" aria-hidden="true">1</span><h2>Choose a file</h2></div>
+        <div class="step-head"><span class="step-num" aria-hidden="true">1</span><h2>Choose files</h2></div>
         <div class="type-grid" role="group" aria-label="File type">
-          <button class="type-card active" data-type="image" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.6"/><path d="m21 15-4.5-4.5L6 21"/></svg><span>Images</span></button>
-          <button class="type-card" data-type="video" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="m16 10.5 5-3v9l-5-3"/></svg><span>Video</span><em class="soon">Soon</em></button>
-          <button class="type-card" data-type="audio" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg><span>Audio</span><em class="soon">Soon</em></button>
-          <button class="type-card" data-type="pdf" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg><span>PDF</span><em class="soon">Soon</em></button>
-          <button class="type-card" data-type="other" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Other</span><em class="soon">Soon</em></button>
+          <button class="type-card active" data-type="image" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.6"/><path d="m21 15-4.5-4.5L6 21"/></svg><span>Images</span><em class="badge-clean">Clean</em></button>
+          <button class="type-card" data-type="audio" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg><span>MP3 Audio</span><em class="badge-clean">Clean</em></button>
+          <button class="type-card" data-type="video" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="m16 10.5 5-3v9l-5-3"/></svg><span>MP4 / MOV</span><em class="soon">Inspect</em></button>
+          <button class="type-card" data-type="pdf" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg><span>PDF</span><em class="soon">Inspect</em></button>
+          <button class="type-card" data-type="office" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M8 13h8M8 17h5"/></svg><span>Office</span><em class="soon">Inspect</em></button>
         </div>
 
         <label class="dropzone" id="dropzone" for="fileInput">
-          <input id="fileInput" type="file" accept="image/jpeg,image/png,image/webp">
+          <input id="fileInput" type="file" accept="image/jpeg,image/png,image/webp" multiple>
           <span class="upload-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5"/><path d="M4 16v2.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V16"/></svg></span>
-          <strong>Drop a file here</strong>
+          <strong>Drop one or more files here</strong>
           <span class="drop-or">or <u>browse files</u></span>
-          <small>JPG, PNG or WEBP. Processed in your browser, nothing is uploaded.</small>
+          <small id="dropHint">JPG, PNG or WEBP. Lossless metadata stripping runs locally in your browser.</small>
         </label>
 
-        <div id="filePanel" class="file-panel hidden">
-          <div class="file-icon" id="fileThumb"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="1.6"/><path d="m21 15-4.5-4.5L6 21"/></svg></div>
-          <div class="file-info"><b id="fileName">—</b><small id="fileMeta">—</small></div>
-          <span class="ready"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>Ready</span>
-          <button id="removeFile" class="remove" aria-label="Remove file"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        <div id="fileListWrap" class="hidden">
+          <div id="fileList" class="file-list"></div>
+          <div class="file-list-actions">
+            <label class="add-more-btn" for="fileInput">+ Add / replace files</label>
+            <button id="clearAllFiles" class="text-btn" type="button">Clear all</button>
+          </div>
+        </div>
+
+        <div id="inspectorPanel" class="inspector hidden" aria-live="polite">
+          <div class="inspector-head">
+            <div>
+              <h3 id="inspectorTitle">Detected metadata</h3>
+              <small id="inspectorSummary">—</small>
+            </div>
+            <div class="inspector-actions">
+              <button id="copyMetadataBtn" class="text-btn" type="button">Copy JSON</button>
+            </div>
+          </div>
+          <div id="inspectorGroups" class="inspector-groups"></div>
         </div>
       </div>
 
-      <div class="step">
-        <div class="step-head"><span class="step-num" aria-hidden="true">2</span><h2>Choose what to remove</h2></div>
+      <div class="step" id="optionsStep">
+        <div class="step-head"><span class="step-num" aria-hidden="true">2</span><h2>Cleaning mode</h2></div>
         <div class="options">
           <div class="option-row">
-            <div><b>Keep original format and quality</b><small>Turn off to convert the clean copy to PNG, JPG or WEBP.</small></div>
-            <label class="switch"><input id="preserve" type="checkbox" checked aria-label="Keep original format and quality"><span></span></label>
+            <div><b>Lossless removal (keep original format)</b><small>Strips EXIF, GPS, XMP, IPTC, C2PA, PNG text chunks and MP3 ID3 tags without re-encoding image pixels or audio frames. Turn off to re-encode images to another format.</small></div>
+            <label class="switch"><input id="preserve" type="checkbox" checked aria-label="Lossless removal keeping original format"><span></span></label>
           </div>
           <div class="option-row">
-            <div><b>Remove all metadata</b><small>Location, camera, author and timestamps. Always on in this release.</small></div>
-            <label class="switch"><input id="strip" type="checkbox" checked disabled aria-label="Remove all metadata, always on"><span></span></label>
+            <div><b>Remove all supported metadata</b><small>Location, camera details, author, comments, timestamps and AI prompts.</small></div>
+            <label class="switch"><input id="strip" type="checkbox" checked disabled aria-label="Remove all supported metadata, always on"><span></span></label>
           </div>
           <div class="format-row">
-            <div><b>Output format</b><small id="formatHint">Original format is retained</small></div>
-            <select id="format" disabled aria-label="Output format">
-              <option value="image/png">PNG</option>
-              <option value="image/jpeg">JPG</option>
-              <option value="image/webp">WEBP</option>
-            </select>
+            <div><b>Image output format &amp; quality</b><small id="formatHint">Original format retained (lossless binary strip)</small></div>
+            <div class="format-controls">
+              <select id="format" disabled aria-label="Output format">
+                <option value="image/png">PNG</option>
+                <option value="image/jpeg">JPG</option>
+                <option value="image/webp">WEBP</option>
+              </select>
+              <label class="quality-wrap hidden" id="qualityWrap">
+                <span id="qualityVal">94%</span>
+                <input id="quality" type="range" min="40" max="100" value="94" aria-label="Output quality">
+              </label>
+            </div>
           </div>
         </div>
       </div>
 
       <div class="step">
-        <div class="step-head"><span class="step-num" aria-hidden="true">3</span><h2>Clean and download</h2></div>
-        <button class="process-btn" id="process" disabled>Clean file</button>
-        <p class="local-note">Your files never leave this device. Unsupported formats are not uploaded or changed.</p>
+        <div class="step-head"><span class="step-num" aria-hidden="true">3</span><h2>Clean, verify &amp; download</h2></div>
+        <button class="process-btn" id="process" disabled>Clean files</button>
+        <p class="local-note">Your files never leave this device. Every output is re-inspected to verify targeted metadata is gone.</p>
 
         <div id="progressWrap" class="progress-wrap hidden">
           <div class="progress-label"><span id="progressText">Preparing file…</span><b id="progressPct">0%</b></div>
@@ -108,25 +128,22 @@
         <div id="result" class="result hidden" aria-live="polite">
           <div class="result-title">
             <span class="success-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span>
-            <div><b id="resultTitle">Your file is clean</b><small id="resultSub">A new copy is ready to download.</small></div>
+            <div><b id="resultTitle">Clean copies verified</b><small id="resultSub">Ready to download.</small></div>
           </div>
-          <dl class="result-stats">
-            <div><dt>Output file</dt><dd id="outName">—</dd></div>
-            <div><dt>Output size</dt><dd id="outSize">—</dd></div>
-          </dl>
-          <button id="download" class="download-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12m0 0 4.5-4.5M12 16l-4.5-4.5"/><path d="M4 16v2.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V16"/></svg>Download clean copy</button>
-          <p class="report" id="report">Image re-encoded without embedded metadata. Check the output before sharing.</p>
+          <div id="resultItems" class="result-items"></div>
+          <p class="report" id="report">—</p>
         </div>
       </div>
     </section>
 
-    <noscript><p class="notice">MetaVault needs JavaScript to clean files in your browser.</p></noscript>
+    <noscript><p class="notice">MetaVault needs JavaScript to inspect and clean files in your browser.</p></noscript>
 
     <footer class="site-foot">
-      <span>MetaVault is in beta.</span>
+      <span>MetaVault · On-device inspection &amp; cleaning.</span>
       <span>Original files are never modified.</span>
     </footer>
   </main>
+  <script src="./metadata-engine.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

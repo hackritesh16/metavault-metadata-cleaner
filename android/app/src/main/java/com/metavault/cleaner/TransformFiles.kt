@@ -163,6 +163,44 @@ internal fun prepareTransform(
     }
 }
 
+internal fun replaceTransformWithBackup(
+    context: Context,
+    result: ToolResult,
+    backup: File,
+    active: () -> Unit,
+): String {
+    val resolver = context.contentResolver
+    result.sourceHash?.let { expected ->
+        check(backup.inputStream().use { backupDigest(it) }.contentEquals(expected)) {
+            "The original changed. Prepare a new preview."
+        }
+    }
+    active()
+    // Existing verified replacement includes rollback; cancellation happens between
+    // replacements.
+    val target = result.source.uri
+    var digest = byteArrayOf()
+    writeWithRecovery(
+        backup,
+        openWriter = {
+            resolver.openOutputStream(target, "wt") ?: error("Cannot replace original.")
+        },
+        openReader = { resolver.openInputStream(target) ?: error("Cannot read original.") },
+        write = { out -> digest = result.file.inputStream().use { backupDigest(it, out) } },
+        verify = {
+            check(
+                resolver
+                    .openInputStream(target)
+                    ?.use { backupDigest(it) }
+                    ?.contentEquals(digest) == true
+            ) {
+                "Replacement verification failed."
+            }
+        },
+    )
+    return result.source.name
+}
+
 /** Only a document created by this invocation is eligible for partial-copy cleanup. */
 internal fun saveTransform(
     context: Context,
@@ -177,35 +215,7 @@ internal fun saveTransform(
     if (tree == null) {
         require(result.overwriteAllowed) { "Use a new copy for this format or file size." }
         val backup = backupOriginal(context, result.source.uri, result.source.name)
-        result.sourceHash?.let { expected ->
-            check(backup.inputStream().use { backupDigest(it) }.contentEquals(expected)) {
-                "The original changed. Prepare a new preview."
-            }
-        }
-        active()
-        // Existing verified replacement includes rollback; cancellation happens between
-        // replacements.
-        val target = result.source.uri
-        var digest = byteArrayOf()
-        writeWithRecovery(
-            backup,
-            openWriter = {
-                resolver.openOutputStream(target, "wt") ?: error("Cannot replace original.")
-            },
-            openReader = { resolver.openInputStream(target) ?: error("Cannot read original.") },
-            write = { out -> digest = result.file.inputStream().use { backupDigest(it, out) } },
-            verify = {
-                check(
-                    resolver
-                        .openInputStream(target)
-                        ?.use { backupDigest(it) }
-                        ?.contentEquals(digest) == true
-                ) {
-                    "Replacement verification failed."
-                }
-            },
-        )
-        return result.source.name
+        return replaceTransformWithBackup(context, result, backup, active)
     }
     val parent =
         DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))

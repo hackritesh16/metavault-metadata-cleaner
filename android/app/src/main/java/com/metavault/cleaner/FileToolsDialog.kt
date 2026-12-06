@@ -1,7 +1,10 @@
 package com.metavault.cleaner
 
+import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -80,6 +83,15 @@ private fun SettingsCard(title: String, content: @Composable ColumnScope.() -> U
 
 @Composable
 internal fun FileToolsDialog(model: FileToolsSession) {
+    val writeConsentLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+            model.completeWriteConsent(result.resultCode == Activity.RESULT_OK)
+        }
+    LaunchedEffect(model.writeConsentRequest) {
+        val sender = model.writeConsentRequest ?: return@LaunchedEffect
+        runCatching { writeConsentLauncher.launch(IntentSenderRequest.Builder(sender).build()) }
+            .onFailure { model.completeWriteConsent(false) }
+    }
     if (!model.visible) return
     val files = rememberLauncherForActivityResult(LocalFiles) { model.select(it) }
     val folder = rememberLauncherForActivityResult(LocalFolder) { if (it != null) model.save(it) }
