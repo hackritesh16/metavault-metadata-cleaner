@@ -147,6 +147,8 @@ internal class FileToolsSession private constructor(private val context: Applica
                         }
                     for (item in sources) names[item.uri] =
                         sanitizeName(item.name.substringBeforeLast('.')) + "_export"
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     message = e.localizedMessage ?: "Could not open selection."
                 } finally {
@@ -188,6 +190,8 @@ internal class FileToolsSession private constructor(private val context: Applica
                     results.add(result)
                     names[uri] = stem
                     reviewing = true
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     message = e.localizedMessage ?: "Could not prepare the review."
                 } finally {

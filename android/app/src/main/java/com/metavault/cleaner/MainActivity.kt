@@ -712,6 +712,9 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                 val backup = withContext(Dispatchers.IO) { backupOriginal(context, uri, fileName, if (video != null) Mp4Metadata.LARGE_FILE_LIMIT else MetadataEngine.MAX_BYTES) }
                 backups = withContext(Dispatchers.IO) { loadBackups(context) }
                 overwriteOriginal(uri, bytes, fileName, "$lastAction (original overwritten)", backup, verify = ::verifyEdits, video = video, expectedOriginal = if (video != null) videoInputHash else null)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                busy = false
+                throw e
             } catch (e: Exception) {
                 say("Could not back up the original: ${e.message}")
                 busy = false
@@ -750,6 +753,8 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                     sourceFormatBytes = null
                     page = preparedFrom
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 say("Save failed: ${e.localizedMessage}. You can choose another folder or name.")
             } finally {
@@ -879,7 +884,8 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                     convertMetadataCopy(context, prepared, ext, expectedEdits)
                 }
                 outExt = ext
-            } catch (e: Exception) { say(e.localizedMessage ?: "Conversion failed.") }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { say(e.localizedMessage ?: "Conversion failed.") }
             finally { busy = false }
         }
     }

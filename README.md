@@ -49,10 +49,10 @@ The native Android image stripping path normally operates on metadata segments *
 ### 🎵 Audio, 🎬 video & 📄 documents
 
 > [!NOTE]
-> The extra metadata editing below is in the **development feature branch** `feature/metavault-metadata-phase1-audio`, not necessarily in the public `main` APK. Check CI and device tests before relying on a build.
+> The editing and cleaning described below is in `main`. Check CI and test on a device before relying on a build.
 
 - **MP3:** view ID3 tags, edit supported ID3v2.3 text/comment fields, and remove ID3v1/ID3v2 headers without re-encoding audio. APE and non-ID3 metadata are not removed.
-- **MP4 video:** view detected container tags; edit selected tags or remove container-level metadata using FFmpeg stream copy on compatible MP4 files (up to 64 MB). Other video formats remain view-only; codec/stream details and embedded or timed metadata are not scrubbed.
+- **MP4 video:** view detected container tags; edit selected tags or remove container-level metadata using FFmpeg stream copy on compatible MP4 files (up to 64 MB in memory; metadata-only cleaning of larger MP4s, up to 512 MiB, uses a disk-backed path). Other video formats remain view-only; codec/stream details and embedded or timed metadata are not scrubbed.
 - **DOCX / XLSX / PPTX:** view/edit supported Office core properties in unsigned OOXML packages; clean supported core and application properties. Body content, custom properties, revision history and embedded files may retain metadata.
 - **PDF:** view/edit document Info fields; clean Info and catalog XMP and verify a separate output. Signed/encrypted PDFs cannot be edited or cleaned.
 - **Other audio and video:** inspect metadata exposed by Android; editing and cleaning are unavailable.
@@ -90,7 +90,7 @@ The native Android image stripping path normally operates on metadata segments *
 - Image metadata removal does not remove an invisible pixel watermark.
 - Conversion or fallback processing can alter image bytes, visual quality, transparency or output size.
 - Results depend on the file's actual structure; always verify important outputs before sharing.
-- The Android engine applies a **64 MB input-file limit**.
+- The Android engine applies a **64 MB input-file limit**; metadata-only MP4 cleaning accepts up to **512 MiB**.
 - MetaVault's browser app (`index.html`, `metadata-engine.js`, `app.js`) performs local binary inspection for JPEG, PNG, WebP, MP3, MP4/MOV, PDF and Office files, and lossless metadata removal for JPEG, PNG, WebP and MP3. Optional format conversion uses canvas re-encoding, which can change pixels or file size.
 
 </details>
@@ -107,7 +107,7 @@ The native Android image stripping path normally operates on metadata segments *
 
 </div>
 
-This repository currently has **no published GitHub Release**. On this feature branch the Android workflow builds four debug APKs (arm64-v8a, armeabi-v7a, x86 and x86_64), uploads them as Actions artifacts, then runs unit tests. Artifacts are configured to expire after **14 days**.
+This repository currently has **no published GitHub Release**. The Android workflow builds four debug APKs (arm64-v8a, armeabi-v7a, x86 and x86_64), uploads them as Actions artifacts, then runs unit tests. Artifacts are configured to expire after **14 days**.
 
 1. Open **[Android APK Build](https://github.com/hackritesh16/metavault-metadata-cleaner/actions/workflows/android.yml)**.
 2. Open a workflow run with a completed APK upload (sign in to GitHub if necessary).
