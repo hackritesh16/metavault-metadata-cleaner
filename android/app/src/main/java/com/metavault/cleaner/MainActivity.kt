@@ -364,6 +364,9 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
     val currentInspection = inspectionState.forFile(selectedDocument)
     val fields = currentInspection.fields
     val inspecting = currentInspection.loading
+    // A rescan of the same file keeps its earlier fields, so only a first read blocks the screen.
+    // Removing metadata reads the file itself and never needs the scan to be finished.
+    val scanBlocking = inspecting && fields == null
     val inspectError = currentInspection.error
     val editAvailable = currentInspection.canEdit
     val editValues = remember { mutableStateMapOf<String, String>() }
@@ -1106,14 +1109,15 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                         val mp4WithinLimit = kind != MetadataEngine.Kind.MP4 ||
                                             (selectedBytes ?: 0L) <= Mp4Metadata.LARGE_FILE_LIMIT
                                         val supported = kind !in setOf(MetadataEngine.Kind.OTHER_MEDIA, MetadataEngine.Kind.UNSUPPORTED) && mp4WithinLimit
-                                        if (inspecting && page != Page.SAVE) AuroraLoadingLabel("Reading metadata…")
+                                        if (scanBlocking && page != Page.SAVE) AuroraLoadingLabel("Reading metadata…")
+                                        else if (inspecting && page == Page.VIEW) AuroraLoadingLabel("Refreshing metadata…")
                                         inspectError?.let { Text(it, color = Warn) }
                                         if (inspectError != null && page != Page.EDIT && page != Page.SAVE)
                                             AuroraTextButton(enabled = !busy, onClick = { metadataReloadTick++ }) { Text("Retry metadata scan") }
                                         when (page) {
                                             Page.VIEW -> {
                                                 MetadataInspectorHeader(fileName, mime, kind, fields.orEmpty())
-                                                if (!inspecting && inspectError == null) MetadataGroups(fields.orEmpty(), kind)
+                                                if (fields != null && inspectError == null) MetadataGroups(fields.orEmpty(), kind)
                                                 if (kind == MetadataEngine.Kind.IMAGE && !hasLocationAccess)
                                                     AuroraTextButton(onClick = { locationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) }) { Text("Allow location metadata") }
                                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1135,7 +1139,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                                         Text("Edit Metadata", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge)
                                                     }
                                                     Button(onClick = { enter(Page.REMOVE) },
-                                                        enabled = supported && !busy && !inspecting && inspectError == null,
+                                                        enabled = supported && !busy && !scanBlocking && inspectError == null,
                                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                                         modifier = Modifier.weight(1f).heightIn(min = AuroraLayout.actionHeight)) {
                                                         Icon(Icons.Default.CleaningServices, null, Modifier.size(18.dp))
@@ -1150,10 +1154,10 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                                 else if (kind == MetadataEngine.Kind.MP4 && (selectedBytes ?: 0L) > MetadataEngine.MAX_BYTES)
                                                     Text("Large MP4: removal copies the streams without re-encoding. " +
                                                         "Review the verified copy in Advanced Save.", color = Muted)
-                                                if (!inspecting && inspectError == null) MetadataRemovalSummary(kind, fields.orEmpty())
+                                                if (fields != null && inspectError == null) MetadataRemovalSummary(kind, fields.orEmpty())
                                                 if (status.isNotBlank()) Text(status, color = Muted)
                                                 AuroraGlassButton("Remove Metadata", Icons.Default.CleaningServices, { prepareMetadata(false) },
-                                                    enabled = supported && !busy && !inspecting && inspectError == null)
+                                                    enabled = supported && !busy && !scanBlocking && inspectError == null)
                                             }
                                             Page.EDIT -> {
                                                 // Never show a blank editor when inspection has not produced fields.
