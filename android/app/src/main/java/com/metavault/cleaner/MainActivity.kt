@@ -1017,27 +1017,6 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                                 page = Page.BROWSE
                                             }
                                         }, onQuickClean = { if (!busy) quickPicker.launch(arrayOf("*/*")) },
-                                        onRemove = {
-                                            if (!busy) {
-                                                browseForMetadata = true
-                                                pendingPage = Page.REMOVE
-                                                removeFrom = Page.HOME
-                                                originPage = Page.HOME
-                                                page = Page.BROWSE
-                                            }
-                                        }, onEdit = {
-                                            if (!busy) {
-                                                // Home metadata tools must always use the in-app browser,
-                                                // even when a file from an earlier session is still selected.
-                                                browseForMetadata = true
-                                                pendingPage = Page.EDIT
-                                                editFrom = Page.HOME
-                                                originPage = Page.HOME
-                                                quickFlow = false
-                                                page = Page.BROWSE
-                                            }
-                                        },
-                                        onBrowse = { navigateMainTab(Page.BROWSE) },
                                         onResumeFile = { enter(Page.VIEW) }
                                     )
                                     Page.CLEANER -> CleanerDashboard(
@@ -1299,12 +1278,25 @@ private fun Header(home: Boolean) {
 private fun HomePage(
     currentName: String?, media: List<DeviceMedia>, loading: Boolean, recent: List<HistoryEntry>,
     reloadTick: Int, onCategory: (Page) -> Unit, onHistory: () -> Unit, onBatch: () -> Unit,
-    onResize: () -> Unit, onInspect: () -> Unit, onRemove: () -> Unit, onEdit: () -> Unit, onQuickClean: () -> Unit,
-    onBrowse: () -> Unit, onResumeFile: () -> Unit
+    onResize: () -> Unit, onInspect: () -> Unit, onQuickClean: () -> Unit,
+    onResumeFile: () -> Unit
 ) {
     val folders = remember(media) { media.mapNotNull { it.folder }.distinct().size }
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         PageHeading("Inspect your files", "Choose a file to see its metadata and available cleaning options.")
+        // One obvious starting point. The inspector page offers Edit and Remove for the chosen file.
+        AuroraGlassButton("Choose a file", Icons.Default.Search, onInspect)
+        Text("See what is hidden in a file, then remove or edit it.", style = MaterialTheme.typography.bodySmall, color = Muted)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AuroraOutlinedButton(onClick = onQuickClean, modifier = Modifier.weight(1f)) { Text("Quick Clean") }
+            AuroraOutlinedButton(onClick = onBatch, modifier = Modifier.weight(1f)) { Text("Batch Clean") }
+        }
+        AuroraGlassCard(onClick = onResize) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                AuroraIconContainer(Icons.Default.AspectRatio)
+                Text("Compress Files", style = MaterialTheme.typography.titleMedium, color = TextMain)
+            }
+        }
         AuroraGlassCard {
             HomeHeading("Privacy Dashboard")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1313,20 +1305,6 @@ private fun HomePage(
                 HomeMetric("Folders", if (loading) "…" else folders.toString())
             }
             Text("Indexed files and folders · processing this session", style = MaterialTheme.typography.bodySmall, color = Muted)
-            AuroraGlassButton("Batch Clean", Icons.Default.Collections, onBatch)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AuroraOutlinedButton(onClick = onQuickClean, modifier = Modifier.weight(1f)) { Text("Quick Clean") }
-                AuroraOutlinedButton(onClick = onBrowse, modifier = Modifier.weight(1f)) { Text("Browse All Files") }
-            }
-        }
-        HomeHeading("Metadata Tools")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            HomeTile("View Metadata", Icons.Default.Search) { onInspect() }
-            HomeTile("Remove Metadata", Icons.Default.CleaningServices) { onRemove() }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            HomeTile("Edit Metadata", Icons.Default.Edit) { onEdit() }
-            HomeTile("Compress Files", Icons.Default.AspectRatio, onResize)
         }
         currentName?.let {
             AuroraGlassCard(onClick = onResumeFile) {
