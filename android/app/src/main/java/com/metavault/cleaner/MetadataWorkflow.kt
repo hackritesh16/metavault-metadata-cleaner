@@ -285,18 +285,33 @@ internal fun MetadataEditor(
 
 /** Compact, read-only metadata inspector heading; the complete detected fields remain in MetadataGroups. */
 @Composable
-internal fun MetadataInspectorHeader(name: String, mime: String, kind: MetadataEngine.Kind, fields: List<MetaField>) {
+internal fun MetadataInspectorHeader(uri: Uri, name: String, mime: String, kind: MetadataEngine.Kind, fields: List<MetaField>) {
+    val preview = rememberPreview(uri, family(name, mime), mime)
     AuroraGlassCard {
-        Text(name, color = TextMain, style = MaterialTheme.typography.titleMedium,
-            maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        Text("${metadataExtensionOrType(name, mime)} · ${fields.size} embedded metadata field(s)",
-            color = Muted, style = MaterialTheme.typography.bodySmall)
-        Text(
-            if (kind == MetadataEngine.Kind.UNSUPPORTED || kind == MetadataEngine.Kind.OTHER_MEDIA)
-                "Metadata inspection only · Cleaning unavailable for this format"
-            else "Metadata detected on this device · Only supported fields can be removed",
-            color = Clean, style = MaterialTheme.typography.bodySmall
-        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(name, color = TextMain, style = MaterialTheme.typography.titleMedium,
+                    maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text("${metadataExtensionOrType(name, mime)} · ${fields.size} embedded metadata field(s)",
+                    color = Muted, style = MaterialTheme.typography.bodySmall)
+                Text(
+                    if (kind == MetadataEngine.Kind.UNSUPPORTED || kind == MetadataEngine.Kind.OTHER_MEDIA)
+                        "Metadata inspection only · Cleaning unavailable for this format"
+                    else "Metadata detected on this device · Only supported fields can be removed",
+                    color = Clean, style = MaterialTheme.typography.bodySmall
+                )
+            }
+            preview?.bitmap?.let {
+                Image(
+                    bitmap = it.asImageBitmap(),
+                    contentDescription = "File preview",
+                    modifier = Modifier.size(width = 120.dp, height = 160.dp).clip(RoundedCornerShape(12.dp))
+                        .background(Color.Black.copy(alpha = 0.25f)),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit
+                )
+            }
+        }
+        preview?.text?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall) }
     }
 }
 

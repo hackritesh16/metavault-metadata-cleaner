@@ -1116,7 +1116,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                             AuroraTextButton(enabled = !busy, onClick = { metadataReloadTick++ }) { Text("Retry metadata scan") }
                                         when (page) {
                                             Page.VIEW -> {
-                                                MetadataInspectorHeader(fileName, mime, kind, fields.orEmpty())
+                                                MetadataInspectorHeader(uri, fileName, mime, kind, fields.orEmpty())
                                                 if (fields != null && inspectError == null) MetadataGroups(fields.orEmpty(), kind)
                                                 if (kind == MetadataEngine.Kind.IMAGE && !hasLocationAccess)
                                                     AuroraTextButton(onClick = { locationPermissionLauncher.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) }) { Text("Allow location metadata") }
