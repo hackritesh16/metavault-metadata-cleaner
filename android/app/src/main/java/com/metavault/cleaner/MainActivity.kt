@@ -498,22 +498,20 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
         try {
             // Do not let a slow metadata reader or edit-capability probe hold the UI
             // in an infinite loading state. A new selection cancels this inspection.
-            val result = kotlinx.coroutines.withTimeout(20_000L) {
-                withContext(Dispatchers.IO) {
-                    val source = originalUri(context, uri)
-                    MetadataEngine.inspect(context, source, fileName, mime)
-                }
+            val result = blockingWithTimeout(20_000L) {
+                val source = originalUri(context, uri)
+                MetadataEngine.inspect(context, source, fileName, mime)
             }
             val supported = MetadataEngine.EDITABLE_IMAGE_TAGS.keys +
                 MetadataEngine.editableFields(MetadataEngine.kindOf(fileName, mime))
             result.forEach { f -> if (f.key in supported) editValues[f.key] = f.value }
             inspectionState = inspectionState.fieldsReady(document, result)
             // Capability detection must not block metadata display.
-            val editable = kotlinx.coroutines.withTimeoutOrNull(5_000L) {
-                withContext(Dispatchers.IO) {
+            val editable = try {
+                blockingWithTimeout(5_000L) {
                     MetadataEngine.canEdit(context, originalUri(context, uri), fileName, mime)
                 }
-            } ?: false
+            } catch (_: kotlinx.coroutines.TimeoutCancellationException) { false }
             inspectionState = inspectionState.complete(document, result, editable)
         } catch (cancelled: kotlinx.coroutines.TimeoutCancellationException) {
             inspectionState = inspectionState.fail(document, "Metadata reading timed out. Try another file or retry the scan.")
@@ -1125,13 +1123,14 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                             val types = if (page == Page.EDIT) activeEditGroup?.typesFor(BrowserAction.Edit) else null
                                             picker.launch(types ?: arrayOf("*/*"))
                                         }) { Text("Change file") }
-                                        val mp4Size = if (kind == MetadataEngine.Kind.MP4)
-                                            remember(uri) { Mp4Metadata.inputSize(context, uri) } else 0L
+                                        // selectedBytes is read off the main thread; unknown size counts as within limit.
                                         val mp4WithinLimit = kind != MetadataEngine.Kind.MP4 ||
-                                            mp4Size <= Mp4Metadata.LARGE_FILE_LIMIT
+                                            (selectedBytes ?: 0L) <= Mp4Metadata.LARGE_FILE_LIMIT
                                         val supported = kind !in setOf(MetadataEngine.Kind.OTHER_MEDIA, MetadataEngine.Kind.UNSUPPORTED) && mp4WithinLimit
                                         if (inspecting && page != Page.SAVE) AuroraLoadingLabel("Reading metadata…")
                                         inspectError?.let { Text(it, color = Warn) }
+                                        if (inspectError != null && page != Page.EDIT && page != Page.SAVE)
+                                            AuroraTextButton(enabled = !busy, onClick = { metadataReloadTick++ }) { Text("Retry metadata scan") }
                                         when (page) {
                                             Page.VIEW -> {
                                                 MetadataInspectorHeader(fileName, mime, kind, fields.orEmpty())
@@ -1169,7 +1168,7 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                             Page.REMOVE -> {
                                                 if (kind == MetadataEngine.Kind.MP4 && !mp4WithinLimit)
                                                     Text("MP4 removal supports files up to 512 MB. This video cannot be safely processed.", color = Warn)
-                                                else if (kind == MetadataEngine.Kind.MP4 && mp4Size > MetadataEngine.MAX_BYTES)
+                                                else if (kind == MetadataEngine.Kind.MP4 && (selectedBytes ?: 0L) > MetadataEngine.MAX_BYTES)
                                                     Text("Large MP4: removal copies the streams without re-encoding. " +
                                                         "Review the verified copy in Advanced Save.", color = Muted)
                                                 if (!inspecting && inspectError == null) MetadataRemovalSummary(kind, fields.orEmpty())
