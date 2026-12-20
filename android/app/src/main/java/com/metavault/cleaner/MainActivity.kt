@@ -1298,13 +1298,10 @@ private fun HomePage(
             }
         }
         AuroraGlassCard {
-            HomeHeading("Privacy Dashboard")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                HomeMetric("Accessible", if (loading) "…" else media.size.toString())
-                HomeMetric("Processed", recent.size.toString())
-                HomeMetric("Folders", if (loading) "…" else folders.toString())
-            }
-            Text("Indexed files and folders · processing this session", style = MaterialTheme.typography.bodySmall, color = Muted)
+            Text(
+                if (loading) "Scanning your files…"
+                else "${media.size} files in $folders folders · ${recent.size} cleaned this session",
+                style = MaterialTheme.typography.bodyMedium, color = TextMain)
         }
         currentName?.let {
             AuroraGlassCard(onClick = onResumeFile) {
@@ -1336,7 +1333,9 @@ private fun HomePage(
                 }
             }
         }
-        HomeStorage(reloadTick, recent.size)
+        var showStorage by rememberSaveable { mutableStateOf(false) }
+        AuroraTextButton(onClick = { showStorage = !showStorage }) { Text(if (showStorage) "Hide device storage" else "Show device storage") }
+        if (showStorage) HomeStorage(reloadTick, recent.size)
         AuroraGlassCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Recent Processing", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = TextMain)
