@@ -7,7 +7,7 @@ import org.junit.Test
 class AuroraThemeTest {
     @Test fun everyThemeHasItsOwnColours() {
         val palettes = AuroraThemeNames.map { paletteFor(it) }
-        assertEquals(8, palettes.size)
+        assertEquals(10, palettes.size)
         assertEquals(palettes.size, palettes.map { it.accent }.toSet().size)
         assertEquals(palettes.size, palettes.map { it.bg }.toSet().size)
     }
