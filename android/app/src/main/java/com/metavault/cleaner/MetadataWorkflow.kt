@@ -294,7 +294,7 @@ internal fun MetadataInspectorHeader(uri: Uri, name: String, mime: String, kind:
                     maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 Text("${metadataExtensionOrType(name, mime)} · ${fields.size} embedded metadata field(s)",
                     color = Muted, style = MaterialTheme.typography.bodySmall)
-                if (fields.any { it.name.contains("GPS", ignoreCase = true) || it.name.contains("location", ignoreCase = true) }) {
+                if (fields.any { it.key.contains("GPS", ignoreCase = true) || it.key.contains("location", ignoreCase = true) }) {
                     Text("Contains location data", color = Color(0xFFFFB454), style = MaterialTheme.typography.labelLarge)
                 }
                 Text(
