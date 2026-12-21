@@ -595,6 +595,13 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
             browseForMetadata = false
         }
     }
+    fun homePick(destination: Page) {
+        if (busy) return
+        browseForMetadata = true
+        pendingPage = destination
+        originPage = Page.HOME
+        page = Page.BROWSE
+    }
     fun enter(destination: Page, pick: Boolean = false, types: Array<String> = arrayOf("*/*")) {
         if (busy) return
         quickFlow = false
@@ -1012,14 +1019,9 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                         media = deviceMedia, loading = libraryLoading,
                                         recent = history.sortedByDescending { it.recordedAt },
                                         reloadTick = reloadTick, onCategory = { page = it }, onHistory = { navigateMainTab(Page.HISTORY) },
-                                        onInspect = {
-                                            if (!busy) {
-                                                browseForMetadata = true
-                                                pendingPage = Page.VIEW
-                                                originPage = Page.HOME
-                                                page = Page.BROWSE
-                                            }
-                                        }, onQuickClean = { if (!busy) quickPicker.launch(arrayOf("*/*")) },
+                                        onInspect = { homePick(Page.VIEW) }, onEdit = { homePick(Page.EDIT) },
+                                        onRemove = { homePick(Page.REMOVE) }, onBrowse = { navigateMainTab(Page.BROWSE) },
+                                        onQuickClean = { if (!busy) quickPicker.launch(arrayOf("*/*")) },
                                         onResumeFile = { enter(Page.VIEW) }
                                     )
                                     Page.CLEANER -> CleanerDashboard(
@@ -1287,30 +1289,35 @@ private fun Header(home: Boolean) {
 private fun HomePage(
     currentName: String?, media: List<DeviceMedia>, loading: Boolean, recent: List<HistoryEntry>,
     reloadTick: Int, onCategory: (Page) -> Unit, onHistory: () -> Unit, onBatch: () -> Unit,
-    onResize: () -> Unit, onInspect: () -> Unit, onQuickClean: () -> Unit,
-    onResumeFile: () -> Unit
+    onResize: () -> Unit, onInspect: () -> Unit, onEdit: () -> Unit, onRemove: () -> Unit,
+    onBrowse: () -> Unit, onQuickClean: () -> Unit, onResumeFile: () -> Unit
 ) {
-    val folders = remember(media) { media.mapNotNull { it.folder }.distinct().size }
+    val context = LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        PageHeading("Inspect your files", "Choose a file to see its metadata and available cleaning options.")
-        // One obvious starting point. The inspector page offers Edit and Remove for the chosen file.
-        AuroraGlassButton("Choose a file", Icons.Default.Search, onInspect)
-        Text("See what is hidden in a file, then remove or edit it.", style = MaterialTheme.typography.bodySmall, color = Muted)
+        PageHeading("Inspect your files", "View detailed information about your files, including EXIF, GPS, and more.")
+        AuroraGlassCard(onClick = onBrowse) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(Icons.Default.Search, null, tint = AccentSoft)
+                Text("Search files…", color = Muted, style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+        Text("Tap on a feature to explore more options", color = Muted, style = MaterialTheme.typography.bodyMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            listOf(
+                Triple("View", Icons.Default.Visibility, onInspect), Triple("Edit", Icons.Default.Edit, onEdit),
+                Triple("Remove", Icons.Default.Delete, onRemove), Triple("Compress", Icons.Default.AspectRatio, onResize)
+            ).forEach { (label, icon, action) ->
+                AuroraGlassCard(Modifier.weight(1f), onClick = action) {
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(icon, null, tint = AccentSoft)
+                        Text(label, color = TextMain, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    }
+                }
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AuroraOutlinedButton(onClick = onQuickClean, modifier = Modifier.weight(1f)) { Text("Quick Clean") }
             AuroraOutlinedButton(onClick = onBatch, modifier = Modifier.weight(1f)) { Text("Batch Clean") }
-        }
-        AuroraGlassCard(onClick = onResize) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                AuroraIconContainer(Icons.Default.AspectRatio)
-                Text("Compress Files", style = MaterialTheme.typography.titleMedium, color = TextMain)
-            }
-        }
-        AuroraGlassCard {
-            Text(
-                if (loading) "Scanning your files…"
-                else "${media.size} files in $folders folders · ${recent.size} cleaned this session",
-                style = MaterialTheme.typography.bodyMedium, color = TextMain)
         }
         currentName?.let {
             AuroraGlassCard(onClick = onResumeFile) {
@@ -1318,33 +1325,42 @@ private fun HomePage(
                 Text(it, color = TextMain, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        HomeHeading("File Categories")
+        Text("Supported formats: Images, Videos, Audio, PDF, DOCX, XLSX, PPTX", color = Muted, style = MaterialTheme.typography.bodySmall)
         val counts = remember(media) { media.groupingBy { it.category }.eachCount() }
-        val categories = listOf(
-            Triple(Page.PHOTOS, "Images", Icons.Default.Image), Triple(Page.VIDEOS, "Videos", Icons.Default.VideoLibrary),
-            Triple(Page.AUDIO, "Audio", Icons.Default.MusicNote), Triple(Page.PDFS, "PDF", Icons.Default.PictureAsPdf),
-            Triple(Page.DOCS, "Documents", Icons.Default.Description))
-        categories.chunked(2).forEach { pair ->
+        val sizes = remember(media) { media.groupBy { it.category }.mapValues { e -> e.value.sumOf { it.size ?: 0L } } }
+        fun summary(target: Page): String {
+            if (loading) return "Loading…"
+            val key = categoryKey(target)
+            return "${counts[key] ?: 0} files • ${android.text.format.Formatter.formatShortFileSize(context, sizes[key] ?: 0L)}"
+        }
+        listOf(
+            listOf(Triple(Page.PHOTOS, "Images", Icons.Default.Image), Triple(Page.VIDEOS, "Videos", Icons.Default.VideoLibrary)),
+            listOf(Triple(Page.AUDIO, "Audio", Icons.Default.MusicNote), Triple(Page.PDFS, "PDF", Icons.Default.PictureAsPdf))
+        ).forEach { pair ->
             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 pair.forEach { (target, label, icon) ->
                     AuroraGlassCard(Modifier.weight(1f).fillMaxHeight(), onClick = { onCategory(target) }) {
                         AuroraIconContainer(icon)
                         Text(label, style = MaterialTheme.typography.titleMedium, color = TextMain)
-                        Text(when (target) {
-                            Page.PHOTOS -> "JPEG · PNG · WebP"
-                            Page.VIDEOS -> "MP4 tags · video details"
-                            Page.AUDIO -> "MP3 tags · audio details"
-                            Page.PDFS -> "Document Info · XMP"
-                            else -> "DOCX · XLSX · PPTX"
-                        }, style = MaterialTheme.typography.bodySmall, color = Muted)
-                        Text(if (loading) "Loading…" else "${counts[categoryKey(target)] ?: 0} accessible", color = AccentSoft)
+                        Text(summary(target), style = MaterialTheme.typography.bodySmall, color = Muted)
+                        Text("Browse ›", color = AccentSoft, style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
         }
-        var showStorage by rememberSaveable { mutableStateOf(false) }
-        AuroraTextButton(onClick = { showStorage = !showStorage }) { Text(if (showStorage) "Hide device storage" else "Show device storage") }
-        if (showStorage) HomeStorage(reloadTick, recent.size)
+        AuroraGlassCard(onClick = { onCategory(Page.DOCS) }) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                AuroraIconContainer(Icons.Default.Description)
+                Column(Modifier.weight(1f)) {
+                    Text("Documents", style = MaterialTheme.typography.titleMedium, color = TextMain)
+                    Text(summary(Page.DOCS), style = MaterialTheme.typography.bodySmall, color = Muted)
+                    Text("DOCX, XLSX, PPTX and more…", style = MaterialTheme.typography.bodySmall, color = Muted)
+                }
+                Text("Browse ›", color = AccentSoft, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+        HomeHeading("Storage Usage")
+        HomeStorage(reloadTick, recent.size)
         AuroraGlassCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Recent Processing", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = TextMain)

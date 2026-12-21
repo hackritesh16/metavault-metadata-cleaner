@@ -89,6 +89,18 @@ internal fun AppearancePage(
         }
 
         AuroraGlassCard {
+            Text("Wallpapers", color = TextMain, style = MaterialTheme.typography.titleMedium)
+            Text("Ready-made backgrounds. Tap one to apply its colours and style.", color = Muted, style = MaterialTheme.typography.bodySmall)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                BuiltInWallpapers.forEach { w ->
+                    GradientTile(w.name, paletteFor(w.theme), look.theme == w.theme && look.style == w.style && look.angle == w.angle) {
+                        AppearanceState.update { it.copy(theme = w.theme, style = w.style, angle = w.angle, intensity = w.intensity) }
+                    }
+                }
+            }
+        }
+
+        AuroraGlassCard {
             Text("Adjustments", color = TextMain, style = MaterialTheme.typography.titleMedium)
             SettingRow("Preview theme backgrounds", "Show the chosen theme behind the glass", look.preview) { on ->
                 AppearanceState.update { it.copy(preview = on) }
@@ -309,3 +321,13 @@ private fun LabeledColourSlider(label: String, value: Int, onChange: (Int) -> Un
         )
     }
 }
+
+private class BuiltInWallpaper(val name: String, val theme: String, val style: BackdropStyle, val angle: Int, val intensity: Int)
+
+private val BuiltInWallpapers = listOf(
+    BuiltInWallpaper("Deep Ocean", "Deep Ocean", BackdropStyle.GLOW, 132, 85),
+    BuiltInWallpaper("Blue Waves", "Deep Ocean", BackdropStyle.WAVES, 160, 80),
+    BuiltInWallpaper("Nebula", "Nebula", BackdropStyle.GLOW, 210, 90),
+    BuiltInWallpaper("Violet Tide", "Nebula", BackdropStyle.WAVES, 120, 75),
+    BuiltInWallpaper("Night Sky", "Midnight", BackdropStyle.LINEAR, 180, 70)
+)

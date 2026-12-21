@@ -51,6 +51,8 @@ private val themePalettes = linkedMapOf(
     "Emerald" to derived(0xFF07150F, 0xFF2FBF8F, 0xFF7EE08F),
     "Sunset" to derived(0xFF1B0F0A, 0xFFF07A4A, 0xFFF5B35A),
     "Rose" to derived(0xFF1B0B14, 0xFFE0689B, 0xFFF5A3C0),
+    "Deep Ocean" to derived(0xFF050B1F, 0xFF2F7BFF, 0xFF8A5CFF),
+    "Nebula" to derived(0xFF0A0620, 0xFF7A4DFF, 0xFF3FA9FF),
     "Midnight" to derived(0xFF070A14, 0xFF5B7FE0, 0xFF8DA6E8),
     "Monochrome" to derived(0xFF0C0C0C, 0xFFB8B8B8, 0xFFE2E2E2)
 )
