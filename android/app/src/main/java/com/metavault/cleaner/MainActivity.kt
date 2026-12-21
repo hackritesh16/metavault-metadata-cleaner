@@ -1292,7 +1292,7 @@ private fun HomePage(
     onResize: () -> Unit, onInspect: () -> Unit, onEdit: () -> Unit, onRemove: () -> Unit,
     onBrowse: () -> Unit, onQuickClean: () -> Unit, onResumeFile: () -> Unit
 ) {
-    val context = LocalContext.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         PageHeading("Inspect your files", "View detailed information about your files, including EXIF, GPS, and more.")
         AuroraGlassCard(onClick = onBrowse) {
