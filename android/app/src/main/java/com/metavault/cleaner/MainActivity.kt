@@ -1180,6 +1180,11 @@ private fun MetaVaultApp(batch: BatchCleanerModel) {
                                             }
                                             Page.SAVE -> {
                                                 Text(status, color = Muted)
+                                                val afterSize = readyFile?.length() ?: readyBytes?.size?.toLong()
+                                                if (selectedBytes != null && afterSize != null) {
+                                                    Text("Size: ${sizeText(selectedBytes ?: 0L)} → ${sizeText(afterSize)}", color = Clean,
+                                                        style = MaterialTheme.typography.bodyMedium)
+                                                }
                                                 if (isImageExt(sourceFormat)) {
                                                     Text("Output format · conversion re-encodes pixels and drops other metadata. Edited fields are reapplied.", color = Muted)
                                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
